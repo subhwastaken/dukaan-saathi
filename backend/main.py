@@ -1,0 +1,68 @@
+"""
+Main FastAPI application for Dukaan Saathi.
+Includes CORS, lifespan database initialization & seed, and all sub-routers.
+"""
+from contextlib import asynccontextmanager
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from backend.config import settings
+from backend.db.session import init_db, AsyncSessionLocal
+from backend.db.seed import seed_database
+from backend.api.routes_orders import router as orders_router
+from backend.api.routes_customers import router as customers_router
+from backend.api.routes_catalog import router as catalog_router
+from backend.api.routes_events import router as events_router
+from backend.api.routes_webhooks import router as webhooks_router
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup: initialize database and seed catalog
+    await init_db()
+    async with AsyncSessionLocal() as session:
+        await seed_database(session)
+    yield
+    # Shutdown
+
+app = FastAPI(
+    title=settings.APP_NAME,
+    description="Autonomous Voice Ordering & Udhaar Assistant for Indian Kirana Stores",
+    version="1.0.0",
+    lifespan=lifespan
+)
+
+# Enable CORS for Next.js frontend (Vercel & localhost)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Mount API routers
+app.include_router(orders_router)
+app.include_router(customers_router)
+app.include_router(catalog_router)
+app.include_router(events_router)
+app.include_router(webhooks_router)
+
+@app.get("/health")
+async def health_check():
+    """Health check endpoint displaying system status and sponsor capabilities."""
+    return {
+        "status": "ok",
+        "app": settings.APP_NAME,
+        "database": "Neon Postgres / SQLite",
+        "sponsors": {
+            "BAND": "Multi-agent negotiation bus active",
+            "Lyzr": "Merchant Co-pilot guardrails active",
+            "Finch": "indic-kirana-matcher & udhaar-risk-calculator active",
+            "Agent37": "Cloud sandbox container ready",
+            "AdaL": "2-minute demo workflow ready"
+        },
+        "payments": "Razorpay Test Mode"
+    }
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run("backend.main:app", host="0.0.0.0", port=8000, reload=True)
