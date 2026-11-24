@@ -23,6 +23,10 @@ async def lifespan(app: FastAPI):
     async with AsyncSessionLocal() as session:
         await seed_database(session)
 
+    # Pre-warm local Kokoro-82M TTS model in background so turn #1 has zero load stall
+    from backend.voice.tts_engine import warmup_tts
+    asyncio.create_task(asyncio.to_thread(warmup_tts))
+
     # Launch live Telegram Bot polling if token is configured
     polling_task = None
     if settings.TELEGRAM_BOT_TOKEN:

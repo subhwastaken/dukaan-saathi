@@ -182,24 +182,28 @@ export default function DukaanSaathiVoicePage() {
 
   const orbColors = BLOOP_PALETTES[BloopPaletteName.blue];
 
-  const playDukaandaarVoice = async (text: string, langOverride?: string) => {
+  const playDukaandaarVoice = async (
+    text: string,
+    langOverride?: string,
+    inlineAudio?: { b64: string; mime: string }
+  ) => {
     if (isMuted) {
       setVoiceState("idle");
       return;
     }
 
     const lang = langOverride || langRef.current;
-    setVoiceState("speaking");
-
-    const ttsUrl = `http://localhost:8000/api/voice/tts?text=${encodeURIComponent(
-      text
-    )}&lang=${lang}`;
+    const srcUrl = inlineAudio?.b64
+      ? `data:${inlineAudio.mime || "audio/wav"};base64,${inlineAudio.b64}`
+      : `http://localhost:8000/api/voice/tts?text=${encodeURIComponent(
+          text
+        )}&lang=${lang}`;
 
     const el = audioPlayerRef.current;
     if (el) {
       try {
         el.pause();
-        el.src = ttsUrl;
+        el.src = srcUrl;
         el.load();
         await el.play();
         return;
@@ -211,53 +215,45 @@ export default function DukaanSaathiVoicePage() {
   };
 
   const handleIncomingTurnData = (data: any) => {
-    const elapsed = Date.now() - taskStartedAtRef.current;
-    const minTaskMs = 850;
-    const delay = taskStartedAtRef.current > 0 && elapsed < minTaskMs ? minTaskMs - elapsed : 0;
+    const reply = data.dukaandaar_spoken_reply || "जी भैया, लिख लिया है।";
+    setDukaandaarReply(reply);
+    setHistory((prev) => [...prev, { role: "dukaandaar", text: reply }]);
 
-    const applyTurn = () => {
-      const reply = data.dukaandaar_spoken_reply || "जी भैया, लिख लिया है।";
-      setDukaandaarReply(reply);
-      setHistory((prev) => [...prev, { role: "dukaandaar", text: reply }]);
-
-      if (data.suggested_substitute) {
-        setSubstituteAlert(data.suggested_substitute);
-      } else {
-        setSubstituteAlert(null);
-      }
-
-      if (
-        data.updated_cart &&
-        Array.isArray(data.updated_cart) &&
-        data.updated_cart.length > 0
-      ) {
-        setCart(data.updated_cart);
-      }
-
-      if (data.razorpay_requested) {
-        setIsRazorpayOpen(true);
-      }
-      if (data.khata_approved) {
-        const addedTotal = cartRef.current.reduce(
-          (sum, i) => sum + i.price * i.qty,
-          0
-        );
-        setCustomer((prev) => ({
-          ...prev,
-          currentKhata: prev.currentKhata + addedTotal,
-        }));
-        setKhataNotification("खाता स्वीकृत! हिसाब तुरंत बही-खाते में दर्ज हो गया।");
-        setTimeout(() => setKhataNotification(null), 5000);
-      }
-
-      playDukaandaarVoice(reply);
-    };
-
-    if (delay > 0) {
-      setTimeout(applyTurn, delay);
+    if (data.suggested_substitute) {
+      setSubstituteAlert(data.suggested_substitute);
     } else {
-      applyTurn();
+      setSubstituteAlert(null);
     }
+
+    if (
+      data.updated_cart &&
+      Array.isArray(data.updated_cart) &&
+      data.updated_cart.length > 0
+    ) {
+      setCart(data.updated_cart);
+    }
+
+    if (data.razorpay_requested) {
+      setIsRazorpayOpen(true);
+    }
+    if (data.khata_approved) {
+      const addedTotal = cartRef.current.reduce(
+        (sum, i) => sum + i.price * i.qty,
+        0
+      );
+      setCustomer((prev) => ({
+        ...prev,
+        currentKhata: prev.currentKhata + addedTotal,
+      }));
+      setKhataNotification("खाता स्वीकृत! हिसाब तुरंत बही-खाते में दर्ज हो गया।");
+      setTimeout(() => setKhataNotification(null), 5000);
+    }
+
+    const inlineAudio =
+      data.audio_b64 && data.audio_mime
+        ? { b64: data.audio_b64, mime: data.audio_mime }
+        : undefined;
+    playDukaandaarVoice(reply, undefined, inlineAudio);
   };
 
   const startContinuousRecognition = () => {
@@ -301,7 +297,7 @@ export default function DukaanSaathiVoicePage() {
               } catch {}
               sendVoiceMessage(transcript);
             }
-          }, 1100);
+          }, 600);
         }
       };
 

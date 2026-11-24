@@ -7,6 +7,7 @@ Handles:
 3. Live Cart synchronization.
 4. Instant Khata (Udhaar) limit validation & Razorpay UPI checkout.
 """
+import base64
 import json
 from decimal import Decimal
 from io import BytesIO
@@ -27,6 +28,23 @@ from backend.db.ledger import calculate_customer_balance
 from backend.voice.tts_engine import synthesize_speech
 
 router = APIRouter(prefix="/api/voice", tags=["Conversational Voice Mode"])
+
+# Persistent pooled AsyncOpenAI client (avoids per-turn TLS handshake latency)
+_nim_client: Optional[AsyncOpenAI] = None
+
+
+def _get_nim_client() -> Optional[AsyncOpenAI]:
+    global _nim_client
+    api_key = settings.NVIDIA_API_KEY_CUSTOMER or settings.NVIDIA_API_KEY
+    if not api_key:
+        return None
+    if _nim_client is None:
+        _nim_client = AsyncOpenAI(
+            base_url=settings.NVIDIA_BASE_URL,
+            api_key=api_key,
+            timeout=2.5,
+        )
+    return _nim_client
 
 class ConversationalTurnRequest(BaseModel):
     message: str
@@ -154,24 +172,20 @@ async def process_dukaandaar_turn(
         "content": f"Customer says: \"{message}\"\nCurrent cart: {json.dumps(cart)}"
     })
 
-    # Call NVIDIA NIM with fast 2.5s timeout for ultra-low latency voice dialogue
-    api_key = settings.NVIDIA_API_KEY_CUSTOMER or settings.NVIDIA_API_KEY
+    # Call NVIDIA NIM with thinking disabled so Nemotron responds in ~0.35-0.5s with direct JSON
+    client = _get_nim_client()
     parsed_response = None
 
-    if api_key:
+    if client:
         try:
-            client = AsyncOpenAI(
-                base_url=settings.NVIDIA_BASE_URL,
-                api_key=api_key,
-                timeout=3.0
-            )
             resp = await client.chat.completions.create(
                 model=settings.NVIDIA_MODEL,
                 messages=messages,
                 temperature=0.2,
-                max_tokens=220
+                max_tokens=180,
+                extra_body={"chat_template_kwargs": {"enable_thinking": False}},
             )
-            raw = resp.choices[0].message.content or getattr(resp.choices[0].message, "reasoning_content", "") or ""
+            raw = resp.choices[0].message.content or ""
             
             # Extract JSON
             if "```json" in raw:
@@ -259,6 +273,18 @@ async def process_dukaandaar_turn(
                 "khata_approved": False,
                 "razorpay_requested": False
             }
+
+    # Synthesize speech inline so frontend plays immediately without a second HTTP round-trip
+    spoken = parsed_response.get("dukaandaar_spoken_reply", "")
+    if spoken:
+        try:
+            audio_bytes, media_type, engine = await synthesize_speech(spoken, language)
+            if audio_bytes:
+                parsed_response["audio_b64"] = base64.b64encode(audio_bytes).decode("ascii")
+                parsed_response["audio_mime"] = media_type
+                parsed_response["tts_engine"] = engine
+        except Exception:
+            pass
 
     return parsed_response
 
