@@ -20,10 +20,12 @@ class Settings(BaseSettings):
     # Database: Default to local SQLite if Neon DATABASE_URL is not set
     DATABASE_URL: str = Field(default="sqlite+aiosqlite:///dukaan.db")
 
-    # LLM Inference: NVIDIA NIM (OpenAI compatible)
-    NVIDIA_API_KEY: str = Field(default="")
+    # LLM Inference: Dual NVIDIA NIM (OpenAI compatible)
+    NVIDIA_API_KEY: str = Field(default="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")
+    NVIDIA_API_KEY_CUSTOMER: str = Field(default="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")
+    NVIDIA_API_KEY_MERCHANT: str = Field(default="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")
     NVIDIA_BASE_URL: str = "https://integrate.api.nvidia.com/v1"
-    NVIDIA_MODEL: str = "mistralai/mistral-large-4-1t-a52b"
+    NVIDIA_MODEL: str = "minimaxai/minimax-m3.1-flash"
 
     # Voice STT: Groq Whisper
     GROQ_API_KEY: str = Field(default="")

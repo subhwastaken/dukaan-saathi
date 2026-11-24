@@ -37,12 +37,14 @@ class CustomerVoiceAgent:
         self.name = name
 
     async def extract_order_from_transcript(self, transcript: str, language: str = "hi") -> Dict[str, Any]:
-        """Uses NVIDIA NIM with fast timeout or deterministic fallback to extract items & payment method."""
-        if settings.NVIDIA_API_KEY:
+        """Uses dedicated Customer Agent NVIDIA NIM key with failover to Merchant key or heuristic parser."""
+        api_keys_to_try = [k for k in [settings.NVIDIA_API_KEY_CUSTOMER, settings.NVIDIA_API_KEY_MERCHANT, settings.NVIDIA_API_KEY] if k]
+        
+        for api_key in api_keys_to_try:
             try:
                 client = AsyncOpenAI(
                     base_url=settings.NVIDIA_BASE_URL,
-                    api_key=settings.NVIDIA_API_KEY,
+                    api_key=api_key,
                     timeout=5.0
                 )
                 response = await client.chat.completions.create(
@@ -51,22 +53,29 @@ class CustomerVoiceAgent:
                         {"role": "system", "content": EXTRACTION_SYSTEM_PROMPT},
                         {"role": "user", "content": f"Customer Voice Transcript: {transcript}"}
                     ],
-                    temperature=0.1
+                    temperature=0.1,
+                    max_tokens=150
                 )
                 content = response.choices[0].message.content or ""
-                # Extract JSON if enclosed in markdown code fences
+                if not content and hasattr(response.choices[0].message, "reasoning_content"):
+                    content = getattr(response.choices[0].message, "reasoning_content", "") or ""
+
+                # Extract JSON if enclosed in markdown code fences or raw
                 if "```json" in content:
                     content = content.split("```json")[1].split("```")[0].strip()
                 elif "```" in content:
                     content = content.split("```")[1].split("```")[0].strip()
+                elif "{" in content and "}" in content:
+                    start = content.find("{")
+                    end = content.rfind("}") + 1
+                    content = content[start:end]
 
                 parsed = json.loads(content)
                 parsed["raw_transcript"] = transcript
                 parsed["detected_language"] = language
                 return parsed
             except Exception:
-                # Fast fallback to heuristic parser
-                pass
+                continue
 
         # Heuristic Indic parser fallback
         return self._heuristic_parse(transcript, language)

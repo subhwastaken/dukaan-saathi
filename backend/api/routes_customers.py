@@ -6,10 +6,12 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc
 from pydantic import BaseModel
+from openai import AsyncOpenAI
 
 from backend.db.session import get_db
 from backend.db.models import Customer, LedgerEntry, Order
 from backend.db.ledger import calculate_customer_balance, to_decimal
+from backend.config import settings
 
 router = APIRouter(prefix="/api/customers", tags=["Customers"])
 
@@ -93,6 +95,8 @@ async def draft_udhaar_reminder(
         return {"draft": "No outstanding balance for this customer.", "balance": 0.0}
 
     lang = req.preferred_language or customer.preferred_language or "hi"
+    
+    # Template baseline
     if lang == "kn":
         draft_text = (
             f"ನಮಸ್ಕಾರ {customer.name} ಅವರೇ, ನಿಮ್ಮ ಅಂಗಡಿಯ ಹಿಂದಿನ ಬಾಕಿ ₹{float(balance):.2f} ಇದೆ. "
@@ -108,6 +112,32 @@ async def draft_udhaar_reminder(
             f"नमस्ते {customer.name} जी, दिवाली की हार्दिक शुभकामनाएं! आपकी दुकान की पुरानी उधारी ₹{float(balance):.2f} बाकी है। "
             f"कृपया सुविधानुसार UPI या दुकान पर जमा करा दें। धन्यवाद!"
         )
+
+    # Dynamic enhancement using dedicated Merchant NIM key (with failover)
+    prompt = (
+        f"You are the Merchant Co-Pilot for an Indian Kirana store. "
+        f"Write a polite, warm, and culturally respectful payment reminder message for customer '{customer.name}' "
+        f"who has an outstanding kirana balance of ₹{float(balance):.2f}. "
+        f"Language requested: {lang} (Hindi/Kannada/English). Mention festive Diwali greetings. "
+        f"Keep it concise (under 30 words). Return ONLY the message text without quotes."
+    )
+    keys_to_try = [k for k in [settings.NVIDIA_API_KEY_MERCHANT, settings.NVIDIA_API_KEY_CUSTOMER, settings.NVIDIA_API_KEY] if k]
+    for api_key in keys_to_try:
+        try:
+            client = AsyncOpenAI(base_url=settings.NVIDIA_BASE_URL, api_key=api_key, timeout=4.0)
+            resp = await client.chat.completions.create(
+                model=settings.NVIDIA_MODEL,
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.3,
+                max_tokens=80
+            )
+            msg = resp.choices[0].message.content or getattr(resp.choices[0].message, "reasoning_content", "") or ""
+            msg = msg.strip().strip('"')
+            if msg and len(msg) > 10:
+                draft_text = msg
+                break
+        except Exception:
+            continue
 
     return {
         "customer_id": customer.id,
