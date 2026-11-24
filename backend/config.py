@@ -25,7 +25,7 @@ class Settings(BaseSettings):
     NVIDIA_API_KEY_CUSTOMER: str = Field(default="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")
     NVIDIA_API_KEY_MERCHANT: str = Field(default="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")
     NVIDIA_BASE_URL: str = "https://integrate.api.nvidia.com/v1"
-    NVIDIA_MODEL: str = "minimaxai/minimax-m3.1-flash"
+    NVIDIA_MODEL: str = "nvidia/nemotron-3.5-lightning-30b-a3b"
 
     # Voice STT: Groq Whisper
     GROQ_API_KEY: str = Field(default="")

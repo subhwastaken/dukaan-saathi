@@ -62,6 +62,7 @@ const CONVERSATION_PROMPTS = [
 export default function ChatGPTVoiceModePage() {
   // Voice & Conversation States
   const [voiceState, setVoiceState] = useState<"idle" | "listening" | "thinking" | "speaking">("idle");
+  const [isSessionActive, setIsSessionActive] = useState(false);
   const [userTranscript, setUserTranscript] = useState("");
   const [dukaandaarReply, setDukaandaarReply] = useState("नमस्ते भैया! क्या-क्या सामान चाहिए? चीनी, तेल, आटा सब ताजा है, बताइए।");
   const [history, setHistory] = useState<MessageTurn[]>([
@@ -77,12 +78,52 @@ export default function ChatGPTVoiceModePage() {
   const [isRazorpayOpen, setIsRazorpayOpen] = useState(false);
   const [khataNotification, setKhataNotification] = useState<string | null>(null);
 
-  // Speech Recognition ref
+  // Refs for Continuous VAD and WebSocket
   const recognitionRef = useRef<any>(null);
+  const silenceTimerRef = useRef<any>(null);
+  const wsRef = useRef<WebSocket | null>(null);
+  const cartRef = useRef<CartItem[]>([]);
+  cartRef.current = cart;
 
-  // Speech Synthesis
+  // Initialize persistent WebSocket on mount
+  useEffect(() => {
+    let ws: WebSocket;
+    const connectWS = () => {
+      try {
+        ws = new WebSocket("ws://localhost:8000/api/voice/ws");
+        ws.onopen = () => console.log("🎙️ Live Voice WebSocket connected");
+        ws.onmessage = (event) => {
+          try {
+            const res = JSON.parse(event.data);
+            if (res.type === "turn_response" && res.data) {
+              handleIncomingTurnData(res.data);
+            }
+          } catch (e) {
+            console.error("WS message error:", e);
+          }
+        };
+        ws.onclose = () => {
+          console.log("WS closed, reconnecting in 2s...");
+          setTimeout(connectWS, 2000);
+        };
+        wsRef.current = ws;
+      } catch (e) {
+        console.error("WS connect failed:", e);
+      }
+    };
+
+    connectWS();
+    return () => {
+      if (ws) ws.close();
+    };
+  }, []);
+
+  // Speech Synthesis with automatic mic reactivation
   const speakText = (text: string) => {
-    if (isMuted) return;
+    if (isMuted) {
+      setVoiceState("idle");
+      return;
+    }
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(text);
@@ -91,71 +132,121 @@ export default function ChatGPTVoiceModePage() {
       utterance.pitch = 0.95;
 
       utterance.onstart = () => setVoiceState("speaking");
-      utterance.onend = () => setVoiceState("idle");
-      utterance.onerror = () => setVoiceState("idle");
+      utterance.onend = () => {
+        // Automatically resume listening for continuous dialogue!
+        setVoiceState("listening");
+        setUserTranscript("");
+        startContinuousRecognition();
+      };
+      utterance.onerror = () => {
+        setVoiceState("listening");
+        startContinuousRecognition();
+      };
 
       window.speechSynthesis.speak(utterance);
     }
   };
 
-  // Toggle Live Microphone
-  const toggleListening = () => {
-    if (voiceState === "listening") {
-      if (recognitionRef.current) {
-        recognitionRef.current.stop();
-      }
-      setVoiceState("idle");
-      return;
-    }
-
+  const startContinuousRecognition = () => {
     if (typeof window === "undefined") return;
-
     const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SpeechRec) {
-      alert("Browser speech recognition not supported. Please click the 1-Tap Dialogue Prompts below!");
-      return;
-    }
+    if (!SpeechRec) return;
 
     try {
+      if (recognitionRef.current) {
+        try { recognitionRef.current.abort(); } catch (e) {}
+      }
+
       const recognition = new SpeechRec();
       recognition.lang = "hi-IN";
-      recognition.continuous = false;
+      recognition.continuous = true;
       recognition.interimResults = true;
 
       recognition.onstart = () => {
         setVoiceState("listening");
-        setUserTranscript("");
       };
 
       recognition.onresult = (event: any) => {
-        const transcript = Array.from(event.results)
-          .map((result: any) => result[0].transcript)
-          .join("");
-        setUserTranscript(transcript);
+        let transcript = "";
+        for (let i = event.resultIndex; i < event.results.length; ++i) {
+          transcript += event.results[i][0].transcript;
+        }
+
+        if (transcript.trim()) {
+          setUserTranscript(transcript);
+
+          // Continuous VAD: reset silence timer
+          if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+          silenceTimerRef.current = setTimeout(() => {
+            if (transcript.trim().length > 1) {
+              try { recognition.stop(); } catch (e) {}
+              handleSendMessage(transcript);
+            }
+          }, 1100); // 1.1s natural speech pause triggers real-time turn!
+        }
       };
 
       recognition.onerror = (e: any) => {
-        console.error("Speech error:", e);
-        setVoiceState("idle");
+        if (e.error !== "no-speech") {
+          console.error("Speech error:", e);
+        }
       };
 
       recognition.onend = () => {
-        if (userTranscript) {
-          handleSendMessage(userTranscript);
-        } else {
-          setVoiceState("idle");
-        }
+        // Only restart if still in listening state and no pending turn
       };
 
       recognitionRef.current = recognition;
       recognition.start();
     } catch (e) {
-      console.error("Init speech error:", e);
-      setVoiceState("idle");
+      console.error("Recognition start error:", e);
     }
   };
 
-  // Dispatch turn to Dukaandaar Conversational API
+  // Toggle Live Session
+  const toggleListening = () => {
+    if (isSessionActive) {
+      setIsSessionActive(false);
+      setVoiceState("idle");
+      if (recognitionRef.current) {
+        try { recognitionRef.current.abort(); } catch (e) {}
+      }
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+      return;
+    }
+
+    setIsSessionActive(true);
+    setVoiceState("listening");
+    startContinuousRecognition();
+  };
+
+  const handleIncomingTurnData = (data: any) => {
+    const reply = data.dukaandaar_spoken_reply || "जी भैया, लिख लिया है।";
+    setDukaandaarReply(reply);
+    setHistory(prev => [...prev, { role: "dukaandaar", text: reply }]);
+
+    // Sync cart
+    if (data.updated_cart && Array.isArray(data.updated_cart) && data.updated_cart.length > 0) {
+      setCart(data.updated_cart);
+      setIsCartOpen(true);
+    }
+
+    // Trigger actions
+    if (data.razorpay_requested) {
+      setIsRazorpayOpen(true);
+    }
+    if (data.khata_approved) {
+      setKhataNotification("उधार खाता अपडेट हो गया (Approved on Khata)");
+      setTimeout(() => setKhataNotification(null), 4000);
+    }
+
+    // Speak out loud!
+    speakText(reply);
+  };
+
+  // Dispatch turn to WebSocket or HTTP fallback
   const handleSendMessage = async (text: string) => {
     if (!text.trim()) return;
 
@@ -165,6 +256,18 @@ export default function ChatGPTVoiceModePage() {
     const updatedHistory = [...history, { role: "user" as const, text }];
     setHistory(updatedHistory);
 
+    // 1. Try real-time WebSocket if open
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({
+        message: text,
+        history: updatedHistory.slice(-4),
+        cart: cartRef.current,
+        customer_id: 1
+      }));
+      return;
+    }
+
+    // 2. HTTP Fallback
     try {
       const res = await fetch("http://localhost:8000/api/voice/dukaandaar-chat", {
         method: "POST",
@@ -172,34 +275,14 @@ export default function ChatGPTVoiceModePage() {
         body: JSON.stringify({
           message: text,
           history: updatedHistory.slice(-4),
-          cart: cart,
+          cart: cartRef.current,
           customer_id: 1
         })
       });
 
       if (res.ok) {
         const data = await res.json();
-        const reply = data.dukaandaar_spoken_reply || "जी भैया, लिख लिया है।";
-        setDukaandaarReply(reply);
-        setHistory(prev => [...prev, { role: "dukaandaar", text: reply }]);
-
-        // Sync cart if items were updated or confirmed
-        if (data.updated_cart && Array.isArray(data.updated_cart) && data.updated_cart.length > 0) {
-          setCart(data.updated_cart);
-          setIsCartOpen(true);
-        }
-
-        // Trigger UPI / Khata notifications
-        if (data.razorpay_requested) {
-          setIsRazorpayOpen(true);
-        }
-        if (data.khata_approved) {
-          setKhataNotification("उधार खाता अपडेट हो गया (Approved on Khata)");
-          setTimeout(() => setKhataNotification(null), 4000);
-        }
-
-        // Speak out loud!
-        speakText(reply);
+        handleIncomingTurnData(data);
       } else {
         fallbackReply(text);
       }
