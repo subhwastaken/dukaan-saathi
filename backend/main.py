@@ -16,12 +16,22 @@ from backend.api.routes_webhooks import router as webhooks_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    import asyncio
     # Startup: initialize database and seed catalog
     await init_db()
     async with AsyncSessionLocal() as session:
         await seed_database(session)
+
+    # Launch live Telegram Bot polling if token is configured
+    polling_task = None
+    if settings.TELEGRAM_BOT_TOKEN:
+        from backend.integrations.telegram_bot import run_telegram_polling
+        polling_task = asyncio.create_task(run_telegram_polling())
+
     yield
     # Shutdown
+    if polling_task:
+        polling_task.cancel()
 
 app = FastAPI(
     title=settings.APP_NAME,

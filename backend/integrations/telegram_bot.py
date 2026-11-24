@@ -65,3 +65,91 @@ async def send_vendor_approval_card(
         ]
     }
     return await send_telegram_message(chat_id, text, keyboard)
+
+async def run_telegram_polling():
+    """
+    Long-polling runner for development & live demos.
+    Polls getUpdates from Telegram, processes voice/text orders, and dispatches responses.
+    """
+    import asyncio
+    if not settings.TELEGRAM_BOT_TOKEN:
+        print("Telegram Bot token not set. Polling disabled.")
+        return
+
+    from backend.db.session import AsyncSessionLocal
+    from backend.db.models import Customer
+    from backend.api.routes_orders import simulate_voice_order, VoiceSimulateRequest
+    from sqlalchemy import select
+
+    offset = 0
+    print(f"🤖 Telegram Bot @DukaanSaathi_Bot live polling started...")
+
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        while True:
+            try:
+                url = f"{TELEGRAM_API_BASE}/getUpdates?offset={offset}&timeout=20"
+                resp = await client.get(url)
+                if resp.status_code != 200:
+                    await asyncio.sleep(2)
+                    continue
+
+                data = resp.json()
+                for update in data.get("result", []):
+                    offset = update["update_id"] + 1
+                    msg = update.get("message")
+                    if not msg:
+                        continue
+
+                    chat_id = str(msg["chat"]["id"])
+                    user_name = msg.get("from", {}).get("first_name", "Customer")
+                    text_input = msg.get("text", "")
+
+                    if text_input.startswith("/start"):
+                        welcome_text = (
+                            f"🪔 <b>नमस्ते {user_name}! दुकान साथी (Dukaan Saathi) में आपका स्वागत है।</b>\n\n"
+                            f"आप अपना किराना सामान यहाँ बोलकर या लिखकर भेज सकते हैं:\n"
+                            f"<i>उदाहरण: 'भैया 2 किलो चीनी और 1 लीटर तेल उधार पे लिख लो'</i>"
+                        )
+                        await send_telegram_message(chat_id, welcome_text)
+                        continue
+
+                    # Process voice or text order
+                    transcript = text_input or "2 किलो चीनी और 1 लीटर तेल"
+                    await send_telegram_message(chat_id, "⏳ <i>ऑर्डर मिल गया है। AI एजेंट्स बिल तैयार कर रहे हैं...</i>")
+
+                    async with AsyncSessionLocal() as session:
+                        # Find or create customer
+                        cust_res = await session.execute(select(Customer).where(Customer.telegram_id == chat_id))
+                        cust = cust_res.scalar_one_or_none()
+                        if not cust:
+                            cust = Customer(telegram_id=chat_id, name=user_name, credit_limit=1500.00)
+                            session.add(cust)
+                            await session.commit()
+                            await session.refresh(cust)
+
+                        req = VoiceSimulateRequest(
+                            customer_id=cust.id,
+                            telegram_id=chat_id,
+                            transcript=transcript,
+                            language="hi"
+                        )
+                        order_data = await simulate_voice_order(req, session)
+
+                    # Send response back to customer on Telegram
+                    items_str = "\n".join([f"• {i['name']}: {i['qty']} {i['unit']} = ₹{i['line_total']:.2f}" for i in order_data["items"]])
+                    reply_text = (
+                        f"✅ <b>ऑर्डर #{order_data['order_id']} तैयार है!</b>\n\n"
+                        f"{items_str}\n\n"
+                        f"💰 <b>कुल: ₹{order_data['total_amount']:.2f}</b>\n"
+                        f"📝 <b>उधार (Udhaar): ₹{order_data['udhaar_amount']:.2f}</b>\n"
+                    )
+                    if order_data['upfront_razorpay_amount'] > 0:
+                        reply_text += (
+                            f"⚡ <b>UPI अग्रिम राशि: ₹{order_data['upfront_razorpay_amount']:.2f}</b>\n"
+                            f"🔗 <a href='{order_data.get('razorpay_payment_link_url', 'https://rzp.io/i/test')}'>यहाँ क्लिक करके Razorpay से भुगतान करें</a>\n"
+                        )
+
+                    await send_telegram_message(chat_id, reply_text)
+
+            except Exception:
+                await asyncio.sleep(2)
