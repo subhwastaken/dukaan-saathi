@@ -1,5 +1,6 @@
 import pytest
 import asyncio
+import uuid
 from decimal import Decimal
 from backend.db.session import engine, init_db, AsyncSessionLocal
 from backend.db.models import Customer, CatalogItem, Order, LedgerEntry
@@ -12,9 +13,10 @@ from skills.udhaar_risk_calculator.scripts.calculate import calculate_udhaar_ris
 async def test_ledger_deterministic_math():
     await init_db()
     async with AsyncSessionLocal() as session:
-        # Create a fresh isolated test customer
+        # Create a fresh isolated test customer with unique telegram_id
+        unique_id = f"test_user_{uuid.uuid4().hex[:8]}"
         test_cust = Customer(
-            telegram_id="test_user_999",
+            telegram_id=unique_id,
             name="Test User",
             credit_limit=Decimal("1500.00")
         )
