@@ -1,8 +1,7 @@
-/**
- * WGSL Shader for OrbBloop fluid metaball rendering.
- */
-export const BLOOP_WGSL = /* wgsl */ `
-struct Uniforms {
+import { prepareShader } from "@vgpu/wgsl/prepare";
+
+const RAW_BLOOP_WGSL = /* wgsl */ `
+struct Ubo {
   time: f32,
   micLevel: f32,
   stateListen: f32,
@@ -22,97 +21,89 @@ struct Uniforms {
   bloopColorHigh: vec4<f32>,
 };
 
-@group(0) @binding(0) var<uniform> ubo: Uniforms;
+@group(0) @binding(0) var<uniform> ubo: Ubo;
 
-struct VertexOutput {
-  @builtin(position) position: vec4<f32>,
-  @location(0) uv: vec2<f32>,
-};
-
-@vertex
-fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
-  var out: VertexOutput;
-  let pos = array<vec2<f32>, 4>(
-    vec2<f32>(-1.0, -1.0),
-    vec2<f32>( 1.0, -1.0),
-    vec2<f32>(-1.0,  1.0),
-    vec2<f32>( 1.0,  1.0)
-  );
-  let uv = array<vec2<f32>, 4>(
-    vec2<f32>(0.0, 1.0),
-    vec2<f32>(1.0, 1.0),
-    vec2<f32>(0.0, 0.0),
-    vec2<f32>(1.0, 0.0)
-  );
-  let p = pos[vertex_index];
-  out.position = vec4<f32>(p.x, p.y, 0.0, 1.0);
-  out.uv = uv[vertex_index];
-  return out;
+fn hash21(p: vec2<f32>) -> f32 {
+  let h = dot(p, vec2<f32>(127.1, 311.7));
+  return fract(sin(h) * 43758.5453123);
 }
 
-// Simplex-style 2D noise helpers
-fn hash(p: vec2<f32>) -> f32 {
-  return fract(sin(dot(p, vec2<f32>(127.1, 311.7))) * 43758.5453123);
-}
-
-fn noise(p: vec2<f32>) -> f32 {
+fn vnoise(p: vec2<f32>) -> f32 {
   let i = floor(p);
   let f = fract(p);
   let u = f * f * (3.0 - 2.0 * f);
-  return mix(
-    mix(hash(i + vec2<f32>(0.0, 0.0)), hash(i + vec2<f32>(1.0, 0.0)), u.x),
-    mix(hash(i + vec2<f32>(0.0, 1.0)), hash(i + vec2<f32>(1.0, 1.0)), u.x),
-    u.y
-  );
+  let a = hash21(i + vec2<f32>(0.0, 0.0));
+  let b = hash21(i + vec2<f32>(1.0, 0.0));
+  let c = hash21(i + vec2<f32>(0.0, 1.0));
+  let d = hash21(i + vec2<f32>(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
-fn fbm(p: vec2<f32>) -> f32 {
-  var v = 0.0;
-  var a = 0.5;
-  var shift = vec2<f32>(100.0);
-  var pos = p;
-  for (var i = 0; i < 4; i++) {
-    v += a * noise(pos);
-    pos = pos * 2.0 + shift;
-    a *= 0.5;
+fn fbm(p_in: vec2<f32>) -> f32 {
+  var p = p_in;
+  var value = 0.0;
+  var amp = 0.5;
+  let rot = mat2x2<f32>(0.8, 0.6, -0.6, 0.8);
+  for (var i = 0; i < 5; i = i + 1) {
+    value = value + amp * vnoise(p);
+    p = rot * p * 2.03 + vec2<f32>(1.7, 9.2);
+    amp = amp * 0.5;
   }
-  return v;
+  return value;
 }
 
 @fragment
-fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-  // Center coordinates to [-1, 1]
-  let p = (in.uv - 0.5) * 2.0;
+fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
+  // Centered coordinates in [-1, 1]
+  let p = (uv - vec2<f32>(0.5, 0.5)) * 2.0;
   let dist = length(p);
 
-  // Audio & State reactivity
-  let pulse = ubo.micLevel * 0.45;
-  let speed = mix(1.0, 2.5, ubo.stateSpeak) + (ubo.stateThink * 1.8);
-  let t = ubo.time * speed;
+  // Audio-reactive subtle breathing radius
+  let audioBoost = clamp(ubo.micLevel * 0.55 + ubo.avgMag.x * 0.35, 0.0, 0.5);
+  let breath = sin(ubo.time * (1.8 + ubo.stateSpeak * 2.2)) * 0.015;
+  let radius = 0.90 + breath + audioBoost * 0.06;
 
-  // Fluid noise deformation
-  let angle = atan2(p.y, p.x);
-  let n1 = fbm(p * 2.2 + vec2<f32>(cos(t * 0.5), sin(t * 0.5)));
-  let n2 = sin(angle * 5.0 + t * 2.0) * (0.05 + pulse * 0.12);
-  let r = 0.65 + (n1 - 0.5) * 0.35 + n2 + pulse * 0.2;
-
-  // Soft edge / glow calculation
-  let edge = smoothstep(r + 0.15, r - 0.2, dist);
-  let glow = exp(-dist * 2.2) * (0.4 + pulse * 0.6);
-
-  // Dynamic state color palette interpolation
-  var baseColor = ubo.bloopColorMain.rgb;
-  if (ubo.stateListen > 0.5) {
-    baseColor = mix(baseColor, ubo.bloopColorHigh.rgb, 0.6);
-  } else if (ubo.stateThink > 0.5) {
-    baseColor = mix(baseColor, ubo.bloopColorMid.rgb, 0.8);
-  } else if (ubo.stateSpeak > 0.5) {
-    baseColor = mix(baseColor, ubo.bloopColorLow.rgb, 0.4 + sin(t * 4.0) * 0.3);
+  // Crisp anti-aliased sphere mask like ChatGPT voice orb
+  let circleMask = 1.0 - smoothstep(radius - 0.018, radius + 0.005, dist);
+  if (circleMask <= 0.001) {
+    return vec4<f32>(0.0, 0.0, 0.0, 0.0);
   }
 
-  let finalColor = mix(baseColor, ubo.bloopColorHigh.rgb, clamp(n1, 0.0, 1.0));
-  let alpha = clamp(edge * 0.95 + glow * 0.55, 0.0, 1.0);
+  // Domain-warped watercolor cloud flow inside the sphere
+  let speed = 0.35 + ubo.stateListen * 0.25 + ubo.stateSpeak * 0.65 + ubo.stateThink * 0.55;
+  let t = ubo.time * speed + ubo.cumulativeAudio.x * 0.12;
 
-  return vec4<f32>(finalColor * alpha, alpha);
+  let q = vec2<f32>(
+    fbm(p * 1.65 + vec2<f32>(t * 0.45, -t * 0.32)),
+    fbm(p * 1.65 + vec2<f32>(-t * 0.38 + 5.2, t * 0.41 + 1.3))
+  );
+
+  let warpAmt = 0.75 + ubo.watercolorStrength * 0.65 + audioBoost * 0.6;
+  let cloud = fbm(p * 1.9 + q * warpAmt + vec2<f32>(0.0, -t * 0.55));
+  let plume = fbm(p * 2.6 - q * 0.5 + vec2<f32>(t * 0.2, -t * 0.7));
+
+  // Vertical sky gradient: bright luminous white/sky clouds at top, rich cobalt blue at bottom
+  let topFactor = clamp(1.0 - uv.y * 1.18, 0.0, 1.0);
+  let topCloud = smoothstep(0.22, 0.85, topFactor + (cloud - 0.42) * 0.75);
+
+  var col = mix(ubo.bloopColorLow.rgb, ubo.bloopColorMain.rgb, clamp(cloud * 1.35, 0.0, 1.0));
+  col = mix(col, ubo.bloopColorMid.rgb, smoothstep(0.35, 0.78, plume) * 0.65);
+  col = mix(col, ubo.bloopColorHigh.rgb, smoothstep(0.3, 0.85, topCloud));
+
+  // Luminous soft white cloud highlight near the top crest
+  let whiteHighlight = smoothstep(0.55, 0.96, topFactor + (plume - 0.35) * 0.65);
+  col = mix(col, vec3<f32>(0.97, 0.99, 1.0), whiteHighlight * 0.92);
+
+  // Subtle audio-reactive inner brightening when speaking or listening
+  let energy = (ubo.stateSpeak * 0.18 + ubo.stateListen * 0.10) * (0.4 + audioBoost * 1.4);
+  col = clamp(col + ubo.bloopColorHigh.rgb * energy * (1.0 - dist * 0.6), vec3<f32>(0.0), vec3<f32>(1.0));
+
+  // Soft spherical depth shading near lower rim
+  let rimShade = smoothstep(0.45, 0.95, dist) * (1.0 - topFactor) * 0.18;
+  col = col * (1.0 - rimShade);
+
+  return vec4<f32>(col * circleMask, circleMask);
 }
 `;
+
+export const BLOOP_WGSL = prepareShader(RAW_BLOOP_WGSL, "bloop-wgsl.wgsl");

@@ -4,7 +4,7 @@ import GeneratingOrb from "@/components/ui/generating-orb";
 
 export default function GeneratingOrbDemo() {
   return (
-    <div className="flex size-full min-h-[400px] items-center justify-center p-6 bg-zinc-950">
+    <div className="flex size-full min-h-[400px] items-center justify-center p-6">
       <GeneratingOrb
         renderer="css"
         size={240}
@@ -19,10 +19,10 @@ export default function GeneratingOrbDemo() {
         text="Generating"
         showText={true}
         highlightColor="#ffffff"
-        haloColor="#f59e0b"
-        coreColor="#d97706"
-        haloColorAlt="#fbbf24"
-        coreColorAlt="#b45309"
+        haloColor="#ad5fff"
+        coreColor="#471eec"
+        haloColorAlt="#d60a47"
+        coreColorAlt="#311e80"
         textColor="#ffffff"
         playback="play"
       />

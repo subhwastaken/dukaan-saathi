@@ -1,8 +1,17 @@
 @import "tailwindcss";
 
 :root {
-  --background: #09090b;
-  --foreground: #f4f4f5;
+  --background: #05070e;
+  --foreground: #f1f5f9;
+  --primary: #1a80ff;
+  --primary-foreground: #ffffff;
+  --secondary: #111827;
+  --secondary-foreground: #e2e8f0;
+  --accent: #1e293b;
+  --accent-foreground: #f8fafc;
+  --border: #1e293b;
+  --input: #1e293b;
+  --ring: #38bdf8;
   color-scheme: dark;
 }
 
@@ -16,16 +25,14 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* Taste-Skill Micro-Animations */
 .hover-lift {
   transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s ease;
 }
 .hover-lift:hover {
   transform: translateY(-2px);
-  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.4), 0 8px 10px -6px rgba(0, 0, 0, 0.3);
+  box-shadow: 0 10px 25px -5px rgba(26, 128, 255, 0.22), 0 8px 10px -6px rgba(0, 0, 0, 0.45);
 }
 
-/* Subtle glow */
-.amber-glow {
-  box-shadow: 0 0 40px -10px rgba(245, 158, 11, 0.15);
+.orb-glow {
+  box-shadow: 0 0 50px -10px rgba(26, 128, 255, 0.28);
 }

@@ -11,23 +11,22 @@ import {
   Plus,
   Minus,
   Trash2,
-  ArrowRight,
   ShieldCheck,
   CheckCircle2,
   QrCode,
-  CreditCard,
-  Sparkles,
-  RefreshCw,
   Send,
   AlertTriangle,
   Receipt,
   UserCheck,
-  Globe
+  Globe,
 } from "lucide-react";
 import OrbBloop from "@/components/ui/orb-bloop";
 import GeneratingOrb from "@/components/ui/generating-orb";
 import { BloopState } from "@/components/ui/orb-bloop-utils/types";
-import { BLOOP_PALETTES, BloopPaletteName } from "@/components/ui/orb-bloop-utils/palettes";
+import {
+  BLOOP_PALETTES,
+  BloopPaletteName,
+} from "@/components/ui/orb-bloop-utils/palettes";
 import { Button } from "@/components/ui/button";
 
 interface CartItem {
@@ -92,17 +91,15 @@ const TEST_SCENARIOS = [
 export default function DukaanSaathiVoicePage() {
   // Voice & Conversation States
   const [selectedLanguage, setSelectedLanguage] = useState("hi");
-  const [voiceState, setVoiceState] = useState<"idle" | "listening" | "thinking" | "speaking">("idle");
+  const [voiceState, setVoiceState] = useState<
+    "idle" | "listening" | "thinking" | "speaking"
+  >("idle");
+  const [taskLabel, setTaskLabel] = useState("Generating");
   const [isSessionActive, setIsSessionActive] = useState(false);
   const [userTranscript, setUserTranscript] = useState("");
-  const [dukaandaarReply, setDukaandaarReply] = useState(
-    "नमस्ते भैया! दुकान साथी में स्वागत है। चीनी, तेल, आटा सब ताजा है, क्या चाहिए बताइए?"
-  );
+  const [dukaandaarReply, setDukaandaarReply] = useState(GREETINGS.hi);
   const [history, setHistory] = useState<MessageTurn[]>([
-    {
-      role: "dukaandaar",
-      text: "नमस्ते भैया! दुकान साथी में स्वागत है। चीनी, तेल, आटा सब ताजा है, क्या चाहिए बताइए?",
-    },
+    { role: "dukaandaar", text: GREETINGS.hi },
   ]);
 
   // Smart Substitution Alert State
@@ -125,19 +122,24 @@ export default function DukaanSaathiVoicePage() {
   // Audio & Modals
   const [isMuted, setIsMuted] = useState(false);
   const [isRazorpayOpen, setIsRazorpayOpen] = useState(false);
-  const [khataNotification, setKhataNotification] = useState<string | null>(null);
+  const [khataNotification, setKhataNotification] = useState<string | null>(
+    null
+  );
 
-  // Audio References
+  // Refs
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
   const recognitionRef = useRef<any>(null);
   const silenceTimerRef = useRef<any>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const cartRef = useRef<CartItem[]>(cart);
   cartRef.current = cart;
+  const langRef = useRef(selectedLanguage);
+  langRef.current = selectedLanguage;
 
   // Initialize WebSocket connection
   useEffect(() => {
     let ws: WebSocket;
+    let reconnectTimer: ReturnType<typeof setTimeout>;
     const connectWS = () => {
       try {
         ws = new WebSocket("ws://localhost:8000/api/voice/ws");
@@ -153,7 +155,7 @@ export default function DukaanSaathiVoicePage() {
           }
         };
         ws.onclose = () => {
-          setTimeout(connectWS, 2500);
+          reconnectTimer = setTimeout(connectWS, 2500);
         };
         wsRef.current = ws;
       } catch (e) {
@@ -163,11 +165,11 @@ export default function DukaanSaathiVoicePage() {
 
     connectWS();
     return () => {
+      clearTimeout(reconnectTimer);
       if (ws) ws.close();
     };
   }, []);
 
-  // Map string voice state to BloopState
   const currentBloopState: BloopState =
     voiceState === "listening"
       ? BloopState.listen
@@ -177,37 +179,39 @@ export default function DukaanSaathiVoicePage() {
       ? BloopState.speak
       : BloopState.idle;
 
-  // Real TTS Playback using backend /api/voice/tts with browser fallback
-  const playDukaandaarVoice = (text: string) => {
+  const orbColors = BLOOP_PALETTES[BloopPaletteName.blue];
+
+  const playDukaandaarVoice = (text: string, langOverride?: string) => {
     if (isMuted) {
       setVoiceState("idle");
       return;
     }
 
+    const lang = langOverride || langRef.current;
     setVoiceState("speaking");
 
-    const ttsUrl = `http://localhost:8000/api/voice/tts?text=${encodeURIComponent(text)}&lang=${selectedLanguage}`;
+    const ttsUrl = `http://localhost:8000/api/voice/tts?text=${encodeURIComponent(
+      text
+    )}&lang=${lang}`;
 
     if (audioPlayerRef.current) {
       audioPlayerRef.current.src = ttsUrl;
-      audioPlayerRef.current
-        .play()
-        .then(() => {
-          // Playing successfully via HTML5 audio stream!
-        })
-        .catch((err) => {
-          console.warn("HTML5 audio autoplay prevented, falling back to speech synthesis:", err);
-          fallbackSpeechSynthesis(text);
-        });
+      audioPlayerRef.current.play().catch((err) => {
+        console.warn("HTML5 audio autoplay blocked, using browser fallback:", err);
+        fallbackSpeechSynthesis(text, lang);
+      });
     } else {
-      fallbackSpeechSynthesis(text);
+      fallbackSpeechSynthesis(text, lang);
     }
   };
 
-  const fallbackSpeechSynthesis = (text: string) => {
+  const fallbackSpeechSynthesis = (text: string, langCode?: string) => {
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
-      const currentLangObj = INDIAN_LANGUAGES.find((l) => l.code === selectedLanguage) || INDIAN_LANGUAGES[0];
+      const targetLang = langCode || langRef.current;
+      const currentLangObj =
+        INDIAN_LANGUAGES.find((l) => l.code === targetLang) ||
+        INDIAN_LANGUAGES[0];
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.lang = currentLangObj.recCode;
       utterance.rate = 1.0;
@@ -220,9 +224,7 @@ export default function DukaanSaathiVoicePage() {
           setVoiceState("idle");
         }
       };
-      utterance.onerror = () => {
-        setVoiceState("idle");
-      };
+      utterance.onerror = () => setVoiceState("idle");
       window.speechSynthesis.speak(utterance);
     } else {
       setVoiceState("idle");
@@ -234,24 +236,28 @@ export default function DukaanSaathiVoicePage() {
     setDukaandaarReply(reply);
     setHistory((prev) => [...prev, { role: "dukaandaar", text: reply }]);
 
-    // Smart substitute detected
     if (data.suggested_substitute) {
       setSubstituteAlert(data.suggested_substitute);
     } else {
       setSubstituteAlert(null);
     }
 
-    // Sync cart
-    if (data.updated_cart && Array.isArray(data.updated_cart) && data.updated_cart.length > 0) {
+    if (
+      data.updated_cart &&
+      Array.isArray(data.updated_cart) &&
+      data.updated_cart.length > 0
+    ) {
       setCart(data.updated_cart);
     }
 
-    // Actions
     if (data.razorpay_requested) {
       setIsRazorpayOpen(true);
     }
     if (data.khata_approved) {
-      const addedTotal = cartRef.current.reduce((sum, i) => sum + i.price * i.qty, 0);
+      const addedTotal = cartRef.current.reduce(
+        (sum, i) => sum + i.price * i.qty,
+        0
+      );
       setCustomer((prev) => ({
         ...prev,
         currentKhata: prev.currentKhata + addedTotal,
@@ -260,14 +266,14 @@ export default function DukaanSaathiVoicePage() {
       setTimeout(() => setKhataNotification(null), 5000);
     }
 
-    // Play Voice
     playDukaandaarVoice(reply);
   };
 
-  // Continuous Speech Recognition
   const startContinuousRecognition = () => {
     if (typeof window === "undefined") return;
-    const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    const SpeechRec =
+      (window as any).SpeechRecognition ||
+      (window as any).webkitSpeechRecognition;
     if (!SpeechRec) return;
 
     try {
@@ -278,14 +284,14 @@ export default function DukaanSaathiVoicePage() {
       }
 
       const recognition = new SpeechRec();
-      const currentLangObj = INDIAN_LANGUAGES.find((l) => l.code === selectedLanguage) || INDIAN_LANGUAGES[0];
+      const currentLangObj =
+        INDIAN_LANGUAGES.find((l) => l.code === langRef.current) ||
+        INDIAN_LANGUAGES[0];
       recognition.lang = currentLangObj.recCode;
       recognition.continuous = true;
       recognition.interimResults = true;
 
-      recognition.onstart = () => {
-        setVoiceState("listening");
-      };
+      recognition.onstart = () => setVoiceState("listening");
 
       recognition.onresult = (event: any) => {
         let transcript = "";
@@ -347,13 +353,27 @@ export default function DukaanSaathiVoicePage() {
   const sendVoiceMessage = async (text: string) => {
     if (!text.trim()) return;
 
+    const lower = text.toLowerCase();
+    if (
+      lower.includes("fortune") ||
+      lower.includes("cheeni") ||
+      lower.includes("चीनी") ||
+      lower.includes("add") ||
+      lower.includes("दे दो")
+    ) {
+      setTaskLabel("Adding Item");
+    } else if (lower.includes("khate") || lower.includes("खाते")) {
+      setTaskLabel("Updating Khata");
+    } else {
+      setTaskLabel("Generating");
+    }
+
     setVoiceState("thinking");
     setUserTranscript(text);
 
     const updatedHistory = [...history, { role: "user" as const, text }];
     setHistory(updatedHistory);
 
-    // Try WebSocket first
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(
         JSON.stringify({
@@ -361,13 +381,12 @@ export default function DukaanSaathiVoicePage() {
           history: updatedHistory.slice(-4),
           cart: cartRef.current,
           customer_id: 1,
-          language: selectedLanguage,
+          language: langRef.current,
         })
       );
       return;
     }
 
-    // HTTP fallback
     try {
       const res = await fetch("http://localhost:8000/api/voice/dukaandaar-chat", {
         method: "POST",
@@ -377,7 +396,7 @@ export default function DukaanSaathiVoicePage() {
           history: updatedHistory.slice(-4),
           cart: cartRef.current,
           customer_id: 1,
-          language: selectedLanguage,
+          language: langRef.current,
         }),
       });
 
@@ -404,10 +423,21 @@ export default function DukaanSaathiVoicePage() {
         replacement: "Fortune Sunlite Sunflower Oil",
         diff: "-₹30",
       });
-    } else if (lower.includes("fortune") || lower.includes("tel") || lower.includes("cheeni") || lower.includes("chini")) {
-      reply = "जी भैया, 1 फॉर्च्यून तेल और 2 किलो चीनी कार्ट में जोड़ दी है। कुल ₹227 हुआ। खाते में लिखूं या UPI करेंगे?";
+    } else if (
+      lower.includes("fortune") ||
+      lower.includes("tel") ||
+      lower.includes("cheeni") ||
+      lower.includes("chini")
+    ) {
+      reply =
+        "जी भैया, 1 फॉर्च्यून तेल और 2 किलो चीनी कार्ट में जोड़ दी है। कुल ₹227 हुआ। खाते में लिखूं या UPI करेंगे?";
       setCart([
-        { name: "Fortune Sunlite Sunflower Oil", qty: 1, unit: "litre", price: 135 },
+        {
+          name: "Fortune Sunlite Sunflower Oil",
+          qty: 1,
+          unit: "litre",
+          price: 135,
+        },
         { name: "Madhur Pure Sugar", qty: 2, unit: "kg", price: 46 },
       ]);
       setSubstituteAlert(null);
@@ -417,8 +447,13 @@ export default function DukaanSaathiVoicePage() {
       setCustomer((prev) => ({ ...prev, currentKhata: 567 }));
       setKhataNotification("खाता स्वीकृत! हिसाब तुरंत बही-खाते में दर्ज हो गया।");
       setTimeout(() => setKhataNotification(null), 5000);
-    } else if (lower.includes("online") || lower.includes("upi") || lower.includes("pay")) {
-      reply = "जी बिल्कुल, स्क्रीन पर Razorpay UPI का QR कोड आ गया है, स्कैन करके पे कर दीजिए।";
+    } else if (
+      lower.includes("online") ||
+      lower.includes("upi") ||
+      lower.includes("pay")
+    ) {
+      reply =
+        "जी बिल्कुल, स्क्रीन पर Razorpay UPI का QR कोड आ गया है, स्कैन करके पे कर दीजिए।";
       setIsRazorpayOpen(true);
     }
 
@@ -444,10 +479,13 @@ export default function DukaanSaathiVoicePage() {
   };
 
   const cartTotal = cart.reduce((acc, item) => acc + item.price * item.qty, 0);
-  const remainingHeadroom = Math.max(0, customer.creditLimit - customer.currentKhata);
+  const remainingHeadroom = Math.max(
+    0,
+    customer.creditLimit - customer.currentKhata
+  );
 
   return (
-    <div className="flex flex-col h-screen w-screen bg-[#09090b] text-zinc-100 overflow-hidden font-sans select-none">
+    <div className="flex flex-col h-screen w-screen bg-[#05070e] text-slate-100 overflow-hidden font-sans select-none">
       {/* Hidden HTML5 Audio Element for Real Dukaandaar Voice */}
       <audio
         ref={audioPlayerRef}
@@ -469,13 +507,15 @@ export default function DukaanSaathiVoicePage() {
       />
 
       {/* Top Header */}
-      <header className="h-16 border-b border-zinc-800/80 px-6 flex items-center justify-between bg-zinc-950/70 backdrop-blur-md z-20 shrink-0">
+      <header className="h-16 border-b border-slate-800/80 px-6 flex items-center justify-between bg-[#070b14]/80 backdrop-blur-md z-20 shrink-0">
         <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-amber-500/10 border border-amber-500/30">
-            <span className="h-2 w-2 rounded-full bg-amber-400 animate-pulse" />
-            <span className="text-sm font-bold tracking-tight text-amber-400">दुकान साथी</span>
-            <span className="text-[11px] font-mono uppercase bg-amber-500/20 text-amber-300 px-1.5 py-0.5 rounded">
-              Voice Co-Pilot
+          <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-blue-500/10 border border-sky-500/30">
+            <span className="h-2 w-2 rounded-full bg-sky-400 animate-pulse" />
+            <span className="text-sm font-bold tracking-tight text-sky-300">
+              दुकान साथी
+            </span>
+            <span className="text-[11px] font-mono uppercase bg-blue-500/20 text-sky-200 px-1.5 py-0.5 rounded">
+              Voice Mode
             </span>
           </div>
 
@@ -483,7 +523,7 @@ export default function DukaanSaathiVoicePage() {
             href="https://t.me/DukaanSaathi_Bot"
             target="_blank"
             rel="noopener noreferrer"
-            className="hidden md:flex items-center gap-1.5 text-xs text-sky-400 hover:text-sky-300 px-3 py-1 rounded-full bg-sky-950/40 border border-sky-800/40 transition-colors"
+            className="hidden md:flex items-center gap-1.5 text-xs text-sky-400 hover:text-sky-300 px-3 py-1 rounded-full bg-sky-950/40 border border-sky-800/50 transition-colors"
           >
             <Send className="w-3 h-3" />
             <span>@DukaanSaathi_Bot</span>
@@ -491,42 +531,56 @@ export default function DukaanSaathiVoicePage() {
         </div>
 
         {/* Customer Khata Balance Bar */}
-        <div className="hidden lg:flex items-center gap-4 px-4 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-xs">
-          <div className="flex items-center gap-1.5 text-zinc-300">
-            <UserCheck className="w-3.5 h-3.5 text-emerald-400" />
+        <div className="hidden xl:flex items-center gap-4 px-4 py-1.5 rounded-full bg-slate-900/70 border border-slate-800 text-xs">
+          <div className="flex items-center gap-1.5 text-slate-200">
+            <UserCheck className="w-3.5 h-3.5 text-sky-400" />
             <span className="font-medium">{customer.name}</span>
           </div>
-          <div className="h-3 w-px bg-zinc-700" />
-          <div className="text-zinc-400">
-            उधार सीमा: <span className="tabular-nums font-semibold text-zinc-200">₹{customer.creditLimit}</span>
+          <div className="h-3 w-px bg-slate-700" />
+          <div className="text-slate-400">
+            उधार सीमा:{" "}
+            <span className="tabular-nums font-semibold text-slate-200">
+              ₹{customer.creditLimit}
+            </span>
           </div>
-          <div className="h-3 w-px bg-zinc-700" />
-          <div className="text-zinc-400">
-            वर्तमान खाता: <span className="tabular-nums font-semibold text-amber-400">₹{customer.currentKhata}</span>
+          <div className="h-3 w-px bg-slate-700" />
+          <div className="text-slate-400">
+            खाता:{" "}
+            <span className="tabular-nums font-semibold text-sky-400">
+              ₹{customer.currentKhata}
+            </span>
           </div>
-          <div className="h-3 w-px bg-zinc-700" />
-          <div className="text-zinc-400">
-            शेष सीमा: <span className="tabular-nums font-bold text-emerald-400">₹{remainingHeadroom}</span>
+          <div className="h-3 w-px bg-slate-700" />
+          <div className="text-slate-400">
+            शेष:{" "}
+            <span className="tabular-nums font-bold text-emerald-400">
+              ₹{remainingHeadroom}
+            </span>
           </div>
         </div>
 
         <div className="flex items-center gap-3">
           {/* Indic Language Selector */}
-          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-xs">
-            <Globe className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900/80 border border-slate-800 text-xs">
+            <Globe className="w-3.5 h-3.5 text-sky-400 shrink-0" />
             <select
               value={selectedLanguage}
               onChange={(e) => {
                 const newLang = e.target.value;
                 setSelectedLanguage(newLang);
-                const greeting = GREETINGS[newLang] || GREETINGS["hi"];
+                langRef.current = newLang;
+                const greeting = GREETINGS[newLang] || GREETINGS.hi;
                 setDukaandaarReply(greeting);
-                playDukaandaarVoice(greeting);
+                playDukaandaarVoice(greeting, newLang);
               }}
-              className="bg-transparent text-xs font-semibold text-zinc-200 focus:outline-none cursor-pointer"
+              className="bg-transparent text-xs font-semibold text-slate-200 focus:outline-none cursor-pointer"
             >
               {INDIAN_LANGUAGES.map((l) => (
-                <option key={l.code} value={l.code} className="bg-zinc-950 text-zinc-100">
+                <option
+                  key={l.code}
+                  value={l.code}
+                  className="bg-slate-950 text-slate-100"
+                >
                   {l.name}
                 </option>
               ))}
@@ -535,17 +589,21 @@ export default function DukaanSaathiVoicePage() {
 
           <button
             onClick={() => setIsMuted(!isMuted)}
-            className="p-2 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-300 hover:text-white transition-colors"
+            className="p-2 rounded-lg bg-slate-900/80 border border-slate-800 text-slate-300 hover:text-white transition-colors"
             title={isMuted ? "Unmute Voice" : "Mute Voice"}
           >
-            {isMuted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4 text-emerald-400" />}
+            {isMuted ? (
+              <VolumeX className="w-4 h-4 text-rose-400" />
+            ) : (
+              <Volume2 className="w-4 h-4 text-sky-400" />
+            )}
           </button>
 
           <Link
             href="/dashboard"
-            className="px-3.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-semibold text-zinc-200 transition-colors flex items-center gap-1.5"
+            className="px-3.5 py-1.5 rounded-lg bg-slate-900/80 hover:bg-slate-800 border border-slate-800 text-xs font-semibold text-slate-200 transition-colors flex items-center gap-1.5"
           >
-            <Receipt className="w-3.5 h-3.5 text-amber-400" />
+            <Receipt className="w-3.5 h-3.5 text-sky-400" />
             <span>खाता बही (Ledger)</span>
           </Link>
         </div>
@@ -553,24 +611,24 @@ export default function DukaanSaathiVoicePage() {
 
       {/* Main Screen: 2-Column Grid */}
       <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
-        {/* Left / Center Column: ChatGPT Voice Mode (7 of 12 cols) */}
+        {/* Left / Center Column: Voice Mode Stage (7 of 12 cols) */}
         <main className="lg:col-span-7 flex flex-col items-center justify-between p-6 relative overflow-y-auto">
-          {/* Ambient Glow */}
+          {/* Ambient Sky/Blue Aura */}
           <div
-            className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-80 h-80 rounded-full blur-[130px] pointer-events-none transition-all duration-700 opacity-30 ${
+            className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-96 h-96 rounded-full blur-[140px] pointer-events-none transition-all duration-700 ${
               voiceState === "listening"
-                ? "bg-cyan-500 scale-125"
+                ? "bg-sky-500/30 scale-125"
                 : voiceState === "speaking"
-                ? "bg-amber-500 scale-125"
+                ? "bg-blue-500/35 scale-125"
                 : voiceState === "thinking"
-                ? "bg-purple-500 scale-110"
-                : "bg-zinc-700 scale-100"
+                ? "bg-indigo-500/35 scale-115"
+                : "bg-blue-600/20 scale-100"
             }`}
           />
 
           {/* Khata Approved Banner */}
           {khataNotification && (
-            <div className="w-full max-w-lg mb-2 p-3 bg-emerald-950/80 border border-emerald-500/50 rounded-xl text-emerald-300 text-xs flex items-center gap-2.5 animate-in fade-in duration-300">
+            <div className="w-full max-w-lg mb-2 p-3 bg-emerald-950/70 border border-emerald-500/40 rounded-xl text-emerald-300 text-xs flex items-center gap-2.5 animate-in fade-in duration-300 z-10">
               <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
               <span className="font-medium">{khataNotification}</span>
             </div>
@@ -578,93 +636,96 @@ export default function DukaanSaathiVoicePage() {
 
           {/* Smart Substitution Banner */}
           {substituteAlert && (
-            <div className="w-full max-w-lg mb-4 p-3.5 bg-amber-950/70 border border-amber-500/60 rounded-xl text-xs space-y-1.5 animate-in fade-in duration-300 shadow-lg shadow-amber-950/40">
+            <div className="w-full max-w-lg mb-4 p-3.5 bg-blue-950/60 border border-sky-500/50 rounded-xl text-xs space-y-1.5 animate-in fade-in duration-300 shadow-lg shadow-blue-950/50 z-10 backdrop-blur-md">
               <div className="flex items-center justify-between">
-                <span className="flex items-center gap-1.5 font-bold text-amber-400">
-                  <AlertTriangle className="w-4 h-4 text-amber-400" />
+                <span className="flex items-center gap-1.5 font-bold text-sky-300">
+                  <AlertTriangle className="w-4 h-4 text-sky-400" />
                   स्टॉक अलर्ट: {substituteAlert.original} समाप्त है
                 </span>
-                <span className="px-2 py-0.5 rounded bg-emerald-950 border border-emerald-600/50 text-emerald-300 font-bold font-mono">
+                <span className="px-2 py-0.5 rounded bg-emerald-950 border border-emerald-500/40 text-emerald-300 font-bold font-mono">
                   {substituteAlert.diff} बचत
                 </span>
               </div>
-              <p className="text-zinc-300">
-                दुकानदार की सिफारिश: <span className="font-semibold text-white">{substituteAlert.replacement}</span> (हल्का, शुद्ध एवं तत्काल उपलब्ध)।
+              <p className="text-slate-300">
+                दुकानदार की सिफारिश:{" "}
+                <span className="font-semibold text-white">
+                  {substituteAlert.replacement}
+                </span>{" "}
+                (हल्का, शुद्ध एवं तत्काल उपलब्ध)।
               </p>
               <Button
                 size="sm"
                 variant="outline"
-                onClick={() => sendVoiceMessage(`हाँ ${substituteAlert.replacement} दे दो`)}
-                className="w-full mt-1 bg-amber-500/10 border-amber-500/40 hover:bg-amber-500/20 text-amber-300 font-semibold"
+                onClick={() =>
+                  sendVoiceMessage(`हाँ ${substituteAlert.replacement} दे दो`)
+                }
+                className="w-full mt-1 bg-blue-500/15 border-sky-400/40 hover:bg-blue-500/25 text-sky-200 font-semibold"
               >
                 ✓ यह विकल्प स्वीकार करें (Add {substituteAlert.replacement})
               </Button>
             </div>
           )}
 
-          {/* Center Stage: The Speaking Orb (OrbBloop & GeneratingOrb on task) */}
-          <div className="relative flex flex-col items-center justify-center my-auto cursor-pointer" onClick={toggleVoiceSession}>
+          {/* Center Stage: Native Blue OrbBloop + Matched GeneratingOrb on Task */}
+          <div
+            className="relative flex flex-col items-center justify-center my-auto cursor-pointer z-10"
+            onClick={toggleVoiceSession}
+          >
             <div className="relative flex items-center justify-center min-h-[260px] min-w-[260px]">
               {voiceState === "thinking" ? (
                 <GeneratingOrb
                   renderer="css"
-                  size={260}
-                  speed={2.2}
-                  text="हिसाब जोड़ रहे हैं..."
+                  size={250}
+                  depth={1.0}
+                  speed={2.0}
+                  duration={2000}
+                  stagger={100}
+                  pop={1.15}
+                  restOpacity={0.4}
+                  textSize={1.2}
+                  tracking={0}
+                  text={taskLabel}
                   showText={true}
                   highlightColor="#ffffff"
-                  haloColor="#f59e0b"
-                  coreColor="#d97706"
-                  haloColorAlt="#fbbf24"
-                  coreColorAlt="#b45309"
+                  haloColor="#60a5fa"
+                  coreColor="#1a80ff"
+                  haloColorAlt="#818cf8"
+                  coreColorAlt="#1a33cc"
                   textColor="#ffffff"
                   playback="play"
-                  className="drop-shadow-[0_0_50px_rgba(245,158,11,0.35)]"
+                  className="drop-shadow-[0_0_45px_rgba(26,128,255,0.4)]"
                 />
               ) : (
                 <OrbBloop
-                  size={260}
+                  size={250}
                   state={currentBloopState}
                   audioMode={voiceState === "speaking" ? "file" : "ambient"}
                   audioElement={audioPlayerRef}
-                  bloopColorMain={BLOOP_PALETTES[BloopPaletteName.amber].main}
-                  bloopColorLow={BLOOP_PALETTES[BloopPaletteName.amber].low}
-                  bloopColorMid={BLOOP_PALETTES[BloopPaletteName.amber].mid}
-                  bloopColorHigh={BLOOP_PALETTES[BloopPaletteName.amber].high}
-                  watercolorStrength={0.6}
-                  watercolorAnimated={true}
-                  className="drop-shadow-[0_0_50px_rgba(245,158,11,0.25)] hover:scale-105 transition-transform duration-300"
+                  bloopColorMain={orbColors.main}
+                  bloopColorLow={orbColors.low}
+                  bloopColorMid={orbColors.mid}
+                  bloopColorHigh={orbColors.high}
+                  watercolorStrength={0.5}
+                  watercolorAnimated={false}
+                  className="drop-shadow-[0_0_55px_rgba(26,128,255,0.35)] hover:scale-105 transition-transform duration-300"
                 />
               )}
-
-              {/* Pulsing ring indicator */}
-              <div
-                className={`absolute inset-0 rounded-full border transition-all duration-700 pointer-events-none ${
-                  voiceState === "listening"
-                    ? "border-cyan-400/40 animate-ping scale-110"
-                    : voiceState === "speaking"
-                    ? "border-amber-400/40 animate-pulse scale-105"
-                    : voiceState === "thinking"
-                    ? "border-amber-400/60 animate-pulse scale-105"
-                    : "border-zinc-800/40"
-                }`}
-              />
             </div>
 
             {/* Dynamic Status Pill */}
-            <div className="mt-5 flex items-center gap-2 px-4 py-1.5 rounded-full bg-zinc-900 border border-zinc-800 text-xs font-medium">
+            <div className="mt-5 flex items-center gap-2 px-4 py-1.5 rounded-full bg-slate-900/90 border border-slate-800 text-xs font-medium backdrop-blur-md">
               <span
                 className={`h-2.5 w-2.5 rounded-full ${
                   voiceState === "listening"
-                    ? "bg-cyan-400 animate-ping"
+                    ? "bg-sky-400 animate-ping"
                     : voiceState === "speaking"
-                    ? "bg-amber-400 animate-bounce"
+                    ? "bg-blue-400 animate-bounce"
                     : voiceState === "thinking"
-                    ? "bg-purple-400 animate-spin"
-                    : "bg-zinc-500"
+                    ? "bg-indigo-400 animate-pulse"
+                    : "bg-slate-500"
                 }`}
               />
-              <span className="text-zinc-200">
+              <span className="text-slate-200">
                 {voiceState === "listening"
                   ? "👂 आप बोलिए, दुकानदार सुन रहा है..."
                   : voiceState === "speaking"
@@ -677,29 +738,29 @@ export default function DukaanSaathiVoicePage() {
           </div>
 
           {/* Subtitles & Spoken Dialogue Box */}
-          <div className="w-full max-w-xl space-y-2.5 my-3">
-            {/* User transcript */}
+          <div className="w-full max-w-xl space-y-2.5 my-3 z-10">
             {userTranscript && (
-              <div className="p-3 bg-zinc-900/90 border border-zinc-800 rounded-xl text-xs flex items-start gap-2.5">
-                <span className="font-bold text-cyan-400 uppercase tracking-wider text-[10px] shrink-0 pt-0.5">
+              <div className="p-3 bg-slate-900/80 border border-slate-800 rounded-xl text-xs flex items-start gap-2.5 backdrop-blur-md">
+                <span className="font-bold text-sky-400 uppercase tracking-wider text-[10px] shrink-0 pt-0.5">
                   YOU
                 </span>
-                <p className="text-zinc-200">{userTranscript}</p>
+                <p className="text-slate-200">{userTranscript}</p>
               </div>
             )}
 
-            {/* Dukaandaar reply */}
-            <div className="p-3.5 bg-gradient-to-r from-zinc-900 via-zinc-900 to-amber-950/30 border border-amber-500/30 rounded-xl text-xs flex items-start gap-3 shadow-lg">
-              <span className="font-bold text-amber-400 uppercase tracking-wider text-[10px] shrink-0 pt-0.5">
+            <div className="p-3.5 bg-gradient-to-r from-slate-900/90 via-slate-900/90 to-blue-950/40 border border-sky-500/30 rounded-xl text-xs flex items-start gap-3 shadow-lg backdrop-blur-md">
+              <span className="font-bold text-sky-400 uppercase tracking-wider text-[10px] shrink-0 pt-0.5">
                 DUKAANDAAR
               </span>
-              <p className="text-zinc-100 font-medium leading-relaxed">{dukaandaarReply}</p>
+              <p className="text-slate-100 font-medium leading-relaxed">
+                {dukaandaarReply}
+              </p>
             </div>
           </div>
 
           {/* Quick Voice Scenarios Pills */}
-          <div className="w-full max-w-xl space-y-2 mt-2">
-            <div className="flex items-center justify-between text-[11px] text-zinc-500 uppercase tracking-wider font-semibold">
+          <div className="w-full max-w-xl space-y-2 mt-2 z-10">
+            <div className="flex items-center justify-between text-[11px] text-slate-500 uppercase tracking-wider font-semibold">
               <span>त्वरित आवाज परीक्षण (Quick Voice Scenarios)</span>
               <span>1-क्लिक परीक्षण</span>
             </div>
@@ -708,12 +769,12 @@ export default function DukaanSaathiVoicePage() {
                 <button
                   key={idx}
                   onClick={() => sendVoiceMessage(sc.speech)}
-                  className="p-2.5 rounded-lg bg-zinc-900/80 hover:bg-zinc-800/90 border border-zinc-800 hover:border-amber-500/40 text-left transition-all group"
+                  className="p-2.5 rounded-xl bg-slate-900/70 hover:bg-slate-800/90 border border-slate-800 hover:border-sky-500/40 text-left transition-all group"
                 >
-                  <div className="text-[11px] font-bold text-amber-400 group-hover:text-amber-300">
+                  <div className="text-[11px] font-bold text-sky-400 group-hover:text-sky-300">
                     {sc.title}
                   </div>
-                  <div className="text-[11px] text-zinc-300 truncate mt-0.5 font-sans">
+                  <div className="text-[11px] text-slate-300 truncate mt-0.5 font-sans">
                     &ldquo;{sc.speech}&rdquo;
                   </div>
                 </button>
@@ -722,13 +783,13 @@ export default function DukaanSaathiVoicePage() {
           </div>
 
           {/* Bottom Hands-Free Mic Button */}
-          <div className="mt-4 flex items-center gap-3">
+          <div className="mt-4 flex items-center gap-3 z-10">
             <button
               onClick={toggleVoiceSession}
               className={`flex items-center gap-2.5 px-6 py-2.5 rounded-full font-bold text-xs transition-all shadow-lg ${
                 isSessionActive
                   ? "bg-rose-600 hover:bg-rose-500 text-white shadow-rose-600/30"
-                  : "bg-amber-500 hover:bg-amber-400 text-zinc-950 shadow-amber-500/20"
+                  : "bg-gradient-to-r from-blue-600 to-sky-500 hover:from-blue-500 hover:to-sky-400 text-white shadow-blue-500/30"
               }`}
             >
               {isSessionActive ? (
@@ -747,15 +808,16 @@ export default function DukaanSaathiVoicePage() {
         </main>
 
         {/* Right Column: Persistent Live Kirana Cart (5 of 12 cols) */}
-        <aside className="lg:col-span-5 border-t lg:border-t-0 lg:border-l border-zinc-800/80 bg-zinc-950/60 flex flex-col justify-between p-6 overflow-hidden">
-          {/* Cart Header */}
+        <aside className="lg:col-span-5 border-t lg:border-t-0 lg:border-l border-slate-800/80 bg-[#070b14]/80 flex flex-col justify-between p-6 overflow-hidden">
           <div>
-            <div className="flex items-center justify-between pb-4 border-b border-zinc-800">
+            <div className="flex items-center justify-between pb-4 border-b border-slate-800">
               <div className="flex items-center gap-2">
-                <ShoppingBag className="w-5 h-5 text-amber-400" />
-                <h2 className="text-base font-bold text-zinc-100">दुकान की टोकरी (Live Cart)</h2>
+                <ShoppingBag className="w-5 h-5 text-sky-400" />
+                <h2 className="text-base font-bold text-slate-100">
+                  दुकान की टोकरी (Live Cart)
+                </h2>
               </div>
-              <span className="text-xs px-2.5 py-1 rounded-full bg-zinc-900 text-zinc-400 font-mono border border-zinc-800">
+              <span className="text-xs px-2.5 py-1 rounded-full bg-slate-900 text-sky-300 font-mono border border-slate-800">
                 {cart.length} वस्तुएँ (Items)
               </span>
             </div>
@@ -763,10 +825,10 @@ export default function DukaanSaathiVoicePage() {
             {/* Cart Items List */}
             <div className="mt-4 space-y-2.5 max-h-[42vh] overflow-y-auto pr-1">
               {cart.length === 0 ? (
-                <div className="text-center py-12 text-zinc-500 text-xs">
+                <div className="text-center py-12 text-slate-500 text-xs">
                   <ShoppingBag className="w-8 h-8 mx-auto mb-2 opacity-30" />
                   <p>आपकी टोकरी खाली है।</p>
-                  <p className="mt-1 text-[11px] text-zinc-600">
+                  <p className="mt-1 text-[11px] text-slate-600">
                     माइक पर बोलें: &ldquo;1 किलो चीनी और तेल दे दो&rdquo;
                   </p>
                 </div>
@@ -774,41 +836,43 @@ export default function DukaanSaathiVoicePage() {
                 cart.map((item, idx) => (
                   <div
                     key={idx}
-                    className="p-3 bg-zinc-900/70 border border-zinc-800/80 rounded-xl flex items-center justify-between hover:border-zinc-700 transition-colors"
+                    className="p-3 bg-slate-900/70 border border-slate-800/90 rounded-xl flex items-center justify-between hover:border-sky-500/30 transition-colors"
                   >
                     <div className="flex-1 min-w-0 pr-3">
-                      <div className="text-xs font-semibold text-zinc-200 truncate">{item.name}</div>
-                      <div className="text-[11px] text-zinc-400 font-mono">
+                      <div className="text-xs font-semibold text-slate-100 truncate">
+                        {item.name}
+                      </div>
+                      <div className="text-[11px] text-slate-400 font-mono">
                         ₹{item.price.toFixed(2)} per {item.unit}
                       </div>
                     </div>
 
                     <div className="flex items-center gap-3 shrink-0">
-                      <div className="flex items-center gap-1.5 bg-zinc-800 rounded-lg p-0.5 border border-zinc-700">
+                      <div className="flex items-center gap-1.5 bg-slate-800/90 rounded-lg p-0.5 border border-slate-700">
                         <button
                           onClick={() => updateItemQty(idx, -1)}
-                          className="p-1 rounded text-zinc-400 hover:text-white transition-colors"
+                          className="p-1 rounded text-slate-400 hover:text-white transition-colors"
                         >
                           <Minus className="w-3 h-3" />
                         </button>
-                        <span className="w-6 text-center text-xs font-bold tabular-nums text-zinc-100">
+                        <span className="w-6 text-center text-xs font-bold tabular-nums text-slate-100">
                           {item.qty}
                         </span>
                         <button
                           onClick={() => updateItemQty(idx, 1)}
-                          className="p-1 rounded text-zinc-400 hover:text-white transition-colors"
+                          className="p-1 rounded text-slate-400 hover:text-white transition-colors"
                         >
                           <Plus className="w-3 h-3" />
                         </button>
                       </div>
 
-                      <div className="w-16 text-right font-bold text-xs tabular-nums text-amber-400">
+                      <div className="w-16 text-right font-bold text-xs tabular-nums text-sky-400">
                         ₹{(item.price * item.qty).toFixed(2)}
                       </div>
 
                       <button
                         onClick={() => removeItem(idx)}
-                        className="text-zinc-600 hover:text-rose-400 transition-colors p-1"
+                        className="text-slate-600 hover:text-rose-400 transition-colors p-1"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -820,45 +884,55 @@ export default function DukaanSaathiVoicePage() {
           </div>
 
           {/* Cart Bottom Summary & Checkout Actions */}
-          <div className="pt-4 border-t border-zinc-800 space-y-4">
-            {/* Bill breakdown */}
+          <div className="pt-4 border-t border-slate-800 space-y-4">
             <div className="space-y-1.5 text-xs">
-              <div className="flex justify-between text-zinc-400">
+              <div className="flex justify-between text-slate-400">
                 <span>सामान का मूल्य (Subtotal):</span>
-                <span className="tabular-nums font-mono text-zinc-200">₹{cartTotal.toFixed(2)}</span>
+                <span className="tabular-nums font-mono text-slate-200">
+                  ₹{cartTotal.toFixed(2)}
+                </span>
               </div>
-              <div className="flex justify-between text-zinc-400">
+              <div className="flex justify-between text-slate-400">
                 <span>दुकान छूट (Kirana Discount):</span>
-                <span className="tabular-nums font-mono text-emerald-400">-₹0.00</span>
+                <span className="tabular-nums font-mono text-emerald-400">
+                  -₹0.00
+                </span>
               </div>
-              <div className="h-px bg-zinc-800 my-1" />
+              <div className="h-px bg-slate-800 my-1" />
               <div className="flex justify-between items-baseline pt-1">
-                <span className="text-sm font-bold text-zinc-200">कुल देय राशि (Total Payable):</span>
-                <span className="text-xl font-extrabold text-amber-400 tabular-nums">
+                <span className="text-sm font-bold text-slate-200">
+                  कुल देय राशि (Total Payable):
+                </span>
+                <span className="text-xl font-extrabold text-sky-400 tabular-nums">
                   ₹{cartTotal.toFixed(2)}
                 </span>
               </div>
             </div>
 
             {/* Khata Credit Headroom Progress */}
-            <div className="p-3 bg-zinc-900 rounded-xl border border-zinc-800 text-xs space-y-2">
+            <div className="p-3 bg-slate-900/80 rounded-xl border border-slate-800 text-xs space-y-2">
               <div className="flex justify-between text-[11px]">
-                <span className="text-zinc-400">खाता सीमा उपयोग (Khata Usage):</span>
-                <span className="font-semibold text-zinc-300">
-                  ₹{(customer.currentKhata + cartTotal).toFixed(0)} / ₹{customer.creditLimit}
+                <span className="text-slate-400">
+                  खाता सीमा उपयोग (Khata Usage):
+                </span>
+                <span className="font-semibold text-slate-200">
+                  ₹{(customer.currentKhata + cartTotal).toFixed(0)} / ₹
+                  {customer.creditLimit}
                 </span>
               </div>
-              <div className="h-1.5 w-full bg-zinc-800 rounded-full overflow-hidden">
+              <div className="h-1.5 w-full bg-slate-800 rounded-full overflow-hidden">
                 <div
                   className={`h-full transition-all duration-500 rounded-full ${
                     customer.currentKhata + cartTotal > customer.creditLimit
                       ? "bg-rose-500"
-                      : "bg-emerald-500"
+                      : "bg-gradient-to-r from-blue-600 to-sky-400"
                   }`}
                   style={{
                     width: `${Math.min(
                       100,
-                      ((customer.currentKhata + cartTotal) / customer.creditLimit) * 100
+                      ((customer.currentKhata + cartTotal) /
+                        customer.creditLimit) *
+                        100
                     )}%`,
                   }}
                 />
@@ -871,16 +945,16 @@ export default function DukaanSaathiVoicePage() {
                 variant="outline"
                 disabled={cart.length === 0}
                 onClick={() => sendVoiceMessage("भैया खाते में लिख लो")}
-                className="w-full bg-zinc-900 border-zinc-700 hover:bg-zinc-800 hover:border-amber-500/50 text-amber-300 font-bold text-xs py-5 rounded-xl flex items-center justify-center gap-1.5 shadow"
+                className="w-full bg-slate-900 border-slate-700 hover:bg-slate-800 hover:border-sky-500/50 text-sky-300 font-bold text-xs py-5 rounded-xl flex items-center justify-center gap-1.5 shadow"
               >
-                <ShieldCheck className="w-4 h-4 text-amber-400" />
+                <ShieldCheck className="w-4 h-4 text-sky-400" />
                 <span>खाते में लिखें (Add Khata)</span>
               </Button>
 
               <Button
                 disabled={cart.length === 0}
                 onClick={() => setIsRazorpayOpen(true)}
-                className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs py-5 rounded-xl flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-600/20"
+                className="w-full bg-gradient-to-r from-blue-600 to-sky-500 hover:from-blue-500 hover:to-sky-400 text-white font-bold text-xs py-5 rounded-xl flex items-center justify-center gap-1.5 shadow-lg shadow-blue-600/25"
               >
                 <QrCode className="w-4 h-4" />
                 <span>UPI से पे करें (Pay QR)</span>
@@ -893,38 +967,41 @@ export default function DukaanSaathiVoicePage() {
       {/* Simulated Razorpay UPI Payment Modal */}
       {isRazorpayOpen && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-6 max-w-sm w-full space-y-5 animate-in zoom-in-95 duration-200">
-            <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 max-w-sm w-full space-y-5 animate-in zoom-in-95 duration-200">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <div className="flex items-center gap-2">
-                <div className="p-1.5 bg-blue-500/10 rounded-lg text-blue-400 font-bold text-xs">
+                <div className="p-1.5 bg-blue-500/15 rounded-lg text-sky-400 font-bold text-xs">
                   Razorpay
                 </div>
-                <span className="text-sm font-bold text-white">Instant UPI Checkout</span>
+                <span className="text-sm font-bold text-white">
+                  Instant UPI Checkout
+                </span>
               </div>
               <button
                 onClick={() => setIsRazorpayOpen(false)}
-                className="text-zinc-500 hover:text-white text-xs px-2 py-1"
+                className="text-slate-500 hover:text-white text-xs px-2 py-1"
               >
                 ✕
               </button>
             </div>
 
             <div className="text-center space-y-1">
-              <div className="text-xs text-zinc-400">दुकान साथी मर्चेंट भुगतान</div>
-              <div className="text-2xl font-black text-amber-400 tabular-nums">
+              <div className="text-xs text-slate-400">
+                दुकान साथी मर्चेंट भुगतान
+              </div>
+              <div className="text-2xl font-black text-sky-400 tabular-nums">
                 ₹{cartTotal.toFixed(2)}
               </div>
             </div>
 
-            {/* QR Code Graphic */}
             <div className="bg-white p-4 rounded-xl flex flex-col items-center justify-center mx-auto w-48 h-48 shadow-inner">
-              <QrCode className="w-36 h-36 text-zinc-950" />
-              <div className="text-[10px] text-zinc-600 font-mono mt-1 font-bold">
+              <QrCode className="w-36 h-36 text-slate-950" />
+              <div className="text-[10px] text-slate-600 font-mono mt-1 font-bold">
                 dukaansaathi@razorpay
               </div>
             </div>
 
-            <p className="text-[11px] text-center text-zinc-400">
+            <p className="text-[11px] text-center text-slate-400">
               किसी भी UPI ऐप (GPay, PhonePe, Paytm) से स्कैन करके भुगतान करें
             </p>
 
@@ -932,9 +1009,13 @@ export default function DukaanSaathiVoicePage() {
               onClick={() => {
                 setIsRazorpayOpen(false);
                 setCart([]);
-                playDukaandaarVoice("धन्यवाद भैया! ₹" + cartTotal.toFixed(0) + " का भुगतान प्राप्त हो गया है।");
+                playDukaandaarVoice(
+                  "धन्यवाद भैया! ₹" +
+                    cartTotal.toFixed(0) +
+                    " का भुगतान प्राप्त हो गया है।"
+                );
               }}
-              className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs py-3 rounded-xl"
+              className="w-full bg-gradient-to-r from-blue-600 to-sky-500 hover:from-blue-500 hover:to-sky-400 text-white font-bold text-xs py-3 rounded-xl"
             >
               ✓ भुगतान पूर्ण करें (Simulate Success)
             </Button>

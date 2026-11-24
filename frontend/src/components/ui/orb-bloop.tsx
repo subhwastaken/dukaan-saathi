@@ -69,10 +69,13 @@ export function OrbBloop({
     let disposeDefer: (() => void) | undefined;
     let fallbackAnimFrame: number | null = null;
 
-    // Canvas 2D Fallback for environments where WebGPU is unavailable
+    // Smooth clipped cloud-sphere Canvas 2D fallback only if WebGPU is unavailable
     function startCanvas2DFallback() {
       const ctx = canvas?.getContext("2d");
       if (!ctx || !canvas) return;
+
+      const toRgb = (c: [number, number, number]) =>
+        `${Math.round(c[0] * 255)}, ${Math.round(c[1] * 255)}, ${Math.round(c[2] * 255)}`;
 
       const render = () => {
         if (cancelled) return;
@@ -85,173 +88,177 @@ export function OrbBloop({
           audioAnalyzerRef.current.update();
           micLevel = audioAnalyzerRef.current.allAvg / 255;
         } else if (p.audioMode === "ambient") {
-          micLevel = Math.sin(time * 2.5) * 0.12 + 0.18;
+          micLevel = Math.sin(time * 2.0) * 0.08 + 0.12;
         }
 
         const w = canvas.width;
         const h = canvas.height;
         const cx = w / 2;
         const cy = h / 2;
-        const baseRadius = (w * 0.32) + (micLevel * 45);
+        const speed = p.state === BloopState.speak ? 2.4 : p.state === BloopState.listen ? 1.5 : 1.0;
+        const t = time * speed;
+        const r = w * 0.45 * (1 + Math.sin(t * 1.4) * 0.015 + micLevel * 0.06);
 
         ctx.clearRect(0, 0, w, h);
-
-        // State-responsive pulse speed and coloring
-        const speed = p.state === BloopState.speak ? 3.0 : p.state === BloopState.think ? 2.0 : 1.2;
-        const pulseTime = time * speed;
-
-        // Outer glow
-        const glowRad = baseRadius * 1.35;
-        const glow = ctx.createRadialGradient(cx, cy, baseRadius * 0.5, cx, cy, glowRad);
-        const rgbMain = p.bloopColorMain.map((c) => Math.round(c * 255)).join(",");
-        const rgbHigh = p.bloopColorHigh.map((c) => Math.round(c * 255)).join(",");
-        const rgbLow = p.bloopColorLow.map((c) => Math.round(c * 255)).join(",");
-
-        glow.addColorStop(0, `rgba(${rgbHigh}, 0.85)`);
-        glow.addColorStop(0.5, `rgba(${rgbMain}, 0.55)`);
-        glow.addColorStop(1, `rgba(${rgbLow}, 0)`);
-
-        ctx.fillStyle = glow;
+        ctx.save();
         ctx.beginPath();
-        ctx.arc(cx, cy, glowRad, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.clip();
 
-        // Inner fluid organic blobs
-        for (let blob = 0; blob < 3; blob++) {
+        // Base deep-to-main blue spherical gradient
+        const base = ctx.createLinearGradient(cx, cy - r, cx, cy + r);
+        base.addColorStop(0, `rgb(${toRgb(p.bloopColorHigh)})`);
+        base.addColorStop(0.45, `rgb(${toRgb(p.bloopColorMain)})`);
+        base.addColorStop(1, `rgb(${toRgb(p.bloopColorLow)})`);
+        ctx.fillStyle = base;
+        ctx.fillRect(0, 0, w, h);
+
+        // Swirling internal watercolor cloud plumes
+        const drawPlume = (ox: number, oy: number, rad: number, color: string) => {
+          const g = ctx.createRadialGradient(ox, oy, rad * 0.05, ox, oy, rad);
+          g.addColorStop(0, color);
+          g.addColorStop(1, "rgba(255,255,255,0)");
+          ctx.fillStyle = g;
           ctx.beginPath();
-          const points = 32;
-          const offsetAngle = (blob * Math.PI * 2) / 3;
-          for (let i = 0; i <= points; i++) {
-            const theta = (i / points) * Math.PI * 2;
-            const wave = Math.sin(theta * 4 + pulseTime + offsetAngle) * (12 + micLevel * 20) +
-                         Math.cos(theta * 2 - pulseTime * 0.8) * (8 + micLevel * 15);
-            const r = baseRadius * (0.85 + blob * 0.08) + wave;
-            const x = cx + Math.cos(theta) * r;
-            const y = cy + Math.sin(theta) * r;
-            if (i === 0) ctx.moveTo(x, y);
-            else ctx.lineTo(x, y);
-          }
-          ctx.closePath();
-          ctx.fillStyle = `rgba(${blob === 0 ? rgbHigh : blob === 1 ? rgbMain : rgbLow}, ${0.45 - blob * 0.12})`;
+          ctx.arc(ox, oy, rad, 0, Math.PI * 2);
           ctx.fill();
-        }
+        };
 
+        drawPlume(
+          cx + Math.sin(t * 0.7) * r * 0.35,
+          cy + Math.cos(t * 0.5) * r * 0.25 + r * 0.15,
+          r * 0.85,
+          `rgba(${toRgb(p.bloopColorMid)}, 0.75)`
+        );
+        drawPlume(
+          cx + Math.cos(t * 0.9) * r * 0.32,
+          cy - r * 0.38 + Math.sin(t * 0.8) * r * 0.12,
+          r * 0.78,
+          `rgba(${toRgb(p.bloopColorHigh)}, 0.85)`
+        );
+        // Bright soft cloud highlight at top crest (matches 21st.dev Bloop Orb preview)
+        drawPlume(
+          cx + Math.sin(t * 0.55) * r * 0.28,
+          cy - r * 0.68,
+          r * 0.75,
+          "rgba(248, 253, 255, 0.95)"
+        );
+        drawPlume(
+          cx - Math.cos(t * 0.65) * r * 0.25,
+          cy - r * 0.6,
+          r * 0.58,
+          "rgba(235, 248, 255, 0.82)"
+        );
+
+        ctx.restore();
         fallbackAnimFrame = requestAnimationFrame(render);
       };
       fallbackAnimFrame = requestAnimationFrame(render);
     }
 
     async function mount() {
-      // Check if WebGPU is supported by the client browser
       if (typeof navigator === "undefined" || !("gpu" in navigator) || !navigator.gpu) {
-        logger.info("WebGPU not supported in browser, using smooth 2D canvas fallback");
         startCanvas2DFallback();
         return;
       }
 
-      try {
-        const { init, effect, surface, frameLoop } = await import("vgpu");
-        if (cancelled || !canvasRef.current) return;
-        const gpu = await init();
-        if (cancelled) {
-          gpu.dispose();
-          return;
-        }
-
-        const canvasEl = canvasRef.current;
-        if (!canvasEl) return;
-        const gate = attachGpuGate(canvasEl);
-        disposeGate = gate.dispose;
-        if (gate.state.lowPower) {
-          canvasEl.width = 160;
-          canvasEl.height = 160;
-        }
-        const canvasSurface = surface(gpu, canvasEl, {
-          format: "bgra8unorm",
-          alphaMode: "premultiplied",
-          ...(gate.state.lowPower ? { dpr: 1 } : {}),
-        });
-        const fx = effect(gpu, BLOOP_WGSL as any, { blend: "premultiplied" });
-        let lastDraw = 0;
-        const loop = frameLoop(gpu, (frame) => {
-          if (gate.state.paused) return;
-          const now = Date.now();
-          if (gate.frameMs && now - lastDraw < gate.frameMs) return;
-          lastDraw = now;
-          const time = (now - startTime.current) / 1000;
-          let avg = [0, 0, 0, 0];
-          let micLevel = 0;
-          if (audioAnalyzerRef.current) {
-            audioAnalyzerRef.current.update();
-            const a = audioAnalyzerRef.current;
-            avg = [
-              a.allAvg / 255,
-              a.lowAvg / 255,
-              a.midAvg / 255,
-              a.highAvg / 255,
-            ];
-            micLevel = avg[0];
-          } else if (propsRef.current.audioMode === "ambient") {
-            micLevel = Math.sin(time * 2.0) * 0.1 + 0.1;
-            avg = [micLevel, micLevel * 0.6, micLevel * 0.4, micLevel];
-          }
-          const dt = Math.min(now - lastTimeRef.current, 100) / 1000;
-          lastTimeRef.current = now;
-          for (let i = 0; i < 4; i++) {
-            audioAverageRef.current[i] +=
-              (avg[i] - audioAverageRef.current[i]) * 0.55;
-            cumulativeAudioRef.current[i] +=
-              audioAverageRef.current[i] * (60 * dt) * 0.25;
-          }
-          const p = propsRef.current;
-          const activeState = p.state;
-          if (stateTrackingRef.current.current !== activeState) {
-            stateTrackingRef.current.current = activeState;
-            stateTrackingRef.current.enteredAt = time;
-          }
-          const enteredAt = stateTrackingRef.current.enteredAt;
-
-          fx.set({
-            ubo: {
-              time,
-              micLevel,
-              stateListen: activeState === BloopState.listen ? 1 : 0,
-              listenTimestamp: activeState === BloopState.listen ? enteredAt : 0,
-              stateThink: activeState === BloopState.think ? 1 : 0,
-              thinkTimestamp: activeState === BloopState.think ? enteredAt : 0,
-              stateSpeak: activeState === BloopState.speak ? 1 : 0,
-              speakTimestamp: activeState === BloopState.speak ? enteredAt : 0,
-              avgMag: audioAverageRef.current,
-              cumulativeAudio: cumulativeAudioRef.current,
-              viewport: [
-                canvasRef.current?.width || size,
-                canvasRef.current?.height || size,
-              ],
-              watercolorStrength: gate.state.lowPower ? 0 : p.watercolorStrength,
-              watercolorAnimated: 0,
-              bloopColorMain: [...p.bloopColorMain, 1],
-              bloopColorLow: [...p.bloopColorLow, 1],
-              bloopColorMid: [...p.bloopColorMid, 1],
-              bloopColorHigh: [...p.bloopColorHigh, 1],
-            },
-          });
-          frame.pass({ target: canvasSurface, clear: [0, 0, 0, 0] }, fx);
-        });
-        stop = () => loop.stop();
-        disposeGpu = () => gpu.dispose();
-      } catch (err) {
-        logger.warn("WebGPU initialization failed, switching to 2D canvas fallback:", err);
-        startCanvas2DFallback();
+      const { init, effect, surface, frameLoop } = await import("vgpu");
+      if (cancelled || !canvasRef.current) return;
+      const gpu = await init();
+      if (cancelled) {
+        gpu.dispose();
+        return;
       }
+
+      const canvasEl = canvasRef.current;
+      if (!canvasEl) return;
+      const gate = attachGpuGate(canvasEl);
+      disposeGate = gate.dispose;
+      if (gate.state.lowPower) {
+        canvasEl.width = 160;
+        canvasEl.height = 160;
+      }
+      const canvasSurface = surface(gpu, canvasEl, {
+        format: "bgra8unorm",
+        alphaMode: "premultiplied",
+        ...(gate.state.lowPower ? { dpr: 1 } : {}),
+      });
+      const fx = effect(gpu, BLOOP_WGSL, { blend: "premultiplied" });
+      let lastDraw = 0;
+      const loop = frameLoop(gpu, (frame) => {
+        if (gate.state.paused) return;
+        const now = Date.now();
+        if (gate.frameMs && now - lastDraw < gate.frameMs) return;
+        lastDraw = now;
+        const time = (now - startTime.current) / 1000;
+        let avg = [0, 0, 0, 0];
+        let micLevel = 0;
+        if (audioAnalyzerRef.current) {
+          audioAnalyzerRef.current.update();
+          const a = audioAnalyzerRef.current;
+          avg = [
+            a.allAvg / 255,
+            a.lowAvg / 255,
+            a.midAvg / 255,
+            a.highAvg / 255,
+          ];
+          micLevel = avg[0];
+        } else if (propsRef.current.audioMode === "ambient") {
+          micLevel = Math.sin(time * 2.0) * 0.1 + 0.1;
+          avg = [micLevel, micLevel * 0.6, micLevel * 0.4, micLevel];
+        }
+        const dt = Math.min(now - lastTimeRef.current, 100) / 1000;
+        lastTimeRef.current = now;
+        for (let i = 0; i < 4; i++) {
+          audioAverageRef.current[i] +=
+            (avg[i] - audioAverageRef.current[i]) * 0.55;
+          cumulativeAudioRef.current[i] +=
+            audioAverageRef.current[i] * (60 * dt) * 0.25;
+        }
+        const p = propsRef.current;
+        const activeState = p.state;
+        if (stateTrackingRef.current.current !== activeState) {
+          stateTrackingRef.current.current = activeState;
+          stateTrackingRef.current.enteredAt = time;
+        }
+        const enteredAt = stateTrackingRef.current.enteredAt;
+
+        fx.set({
+          ubo: {
+            time,
+            micLevel,
+            stateListen: activeState === BloopState.listen ? 1 : 0,
+            listenTimestamp: activeState === BloopState.listen ? enteredAt : 0,
+            stateThink: activeState === BloopState.think ? 1 : 0,
+            thinkTimestamp: activeState === BloopState.think ? enteredAt : 0,
+            stateSpeak: activeState === BloopState.speak ? 1 : 0,
+            speakTimestamp: activeState === BloopState.speak ? enteredAt : 0,
+            avgMag: audioAverageRef.current,
+            cumulativeAudio: cumulativeAudioRef.current,
+            viewport: [
+              canvasRef.current?.width || size,
+              canvasRef.current?.height || size,
+            ],
+            watercolorStrength: gate.state.lowPower ? 0 : p.watercolorStrength,
+            watercolorAnimated: 0,
+            bloopColorMain: [...p.bloopColorMain, 1],
+            bloopColorLow: [...p.bloopColorLow, 1],
+            bloopColorMid: [...p.bloopColorMid, 1],
+            bloopColorHigh: [...p.bloopColorHigh, 1],
+          },
+        });
+        frame.pass({ target: canvasSurface, clear: [0, 0, 0, 0] }, fx);
+      });
+      stop = () => loop.stop();
+      disposeGpu = () => gpu.dispose();
     }
 
     disposeDefer = deferUntilVisible(canvas, () => {
       mount().catch((error) => {
-        logger.error("OrbBloop WebGPU init failed, switching to fallback:", error);
+        logger.error("OrbBloop WebGPU init failed, using 2D fallback:", error);
         startCanvas2DFallback();
       });
     });
-
     return () => {
       cancelled = true;
       if (fallbackAnimFrame) cancelAnimationFrame(fallbackAnimFrame);
