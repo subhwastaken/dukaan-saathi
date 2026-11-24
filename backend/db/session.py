@@ -12,13 +12,26 @@ db_url = settings.DATABASE_URL
 if db_url.startswith("postgresql://"):
     db_url = db_url.replace("postgresql://", "postgresql+asyncpg://", 1)
 
-# Ensure sslmode parameter is handled correctly for asyncpg
-engine_kwargs = {"echo": False}
+# Strip channel_binding and sslmode parameters if present (asyncpg uses ssl in connect_args)
+if "asyncpg" in db_url:
+    import re
+    db_url = re.sub(r"[?&]channel_binding=[^&]+", "", db_url)
+    db_url = re.sub(r"[?&]sslmode=[^&]+", "", db_url)
+    if "?" not in db_url and "&" in db_url:
+        db_url = db_url.replace("&", "?", 1)
+
+# Ensure engine arguments are handled correctly
+engine_kwargs = {"echo": False, "pool_pre_ping": True}
 if "sqlite" in db_url:
     engine_kwargs["connect_args"] = {"check_same_thread": False}
 elif "asyncpg" in db_url:
-    # Disable statement caching for PgBouncer / Neon pooled connections
-    engine_kwargs["connect_args"] = {"statement_cache_size": 0}
+    # Disable statement caching for PgBouncer / Neon pooled connections, enable SSL
+    engine_kwargs["pool_size"] = 10
+    engine_kwargs["max_overflow"] = 20
+    engine_kwargs["connect_args"] = {
+        "statement_cache_size": 0,
+        "ssl": "require"
+    }
 
 engine = create_async_engine(db_url, **engine_kwargs)
 AsyncSessionLocal = async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
