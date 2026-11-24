@@ -27,8 +27,10 @@ class Settings(BaseSettings):
     NVIDIA_BASE_URL: str = "https://integrate.api.nvidia.com/v1"
     NVIDIA_MODEL: str = "nvidia/nemotron-3.5-lightning-30b-a3b"
 
-    # Voice STT: Groq Whisper
+    # Voice STT & TTS: Groq Whisper + Kokoro-82M Local + Sarvam Bulbul
     GROQ_API_KEY: str = Field(default="")
+    SARVAM_API_KEY: str = Field(default="")
+    KOKORO_MODEL_DIR: str = Field(default="models/kokoro")
 
     # Telegram Bot
     TELEGRAM_BOT_TOKEN: str = Field(default="")

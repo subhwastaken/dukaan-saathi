@@ -24,6 +24,7 @@ from backend.config import settings
 from backend.db.session import get_db, AsyncSessionLocal
 from backend.db.models import CatalogItem, Customer
 from backend.db.ledger import calculate_customer_balance
+from backend.voice.tts_engine import synthesize_speech
 
 router = APIRouter(prefix="/api/voice", tags=["Conversational Voice Mode"])
 
@@ -312,47 +313,23 @@ async def voice_websocket_endpoint(websocket: WebSocket):
 @router.head("/tts")
 async def generate_voice_tts(text: str = "", lang: str = "hi"):
     """
-    Generate authentic Indian speech using Microsoft Edge HD Neural Voices.
-    Supports Hindi, Indian English, Kannada, Tamil, Telugu, Bengali, Marathi, Gujarati, Malayalam.
-    Zero robotic artifacts, realistic prosody and colloquial accent.
-    Falls back gracefully to gTTS if network is restricted.
+    Hybrid Indic Voice endpoint:
+    - Hindi & English: Local Kokoro-82M ONNX (24kHz studio neural).
+    - Other Indian languages: Sarvam AI Bulbul v2 (if SARVAM_API_KEY set) -> Edge HD Neural -> gTTS.
     """
     clean_text = text.strip()
     if not clean_text:
         return Response(content=b"", media_type="audio/mpeg")
-
-    voice = INDIC_NEURAL_VOICES.get(lang.lower(), "hi-IN-MadhurNeural")
     try:
-        comm = edge_tts.Communicate(clean_text, voice)
-        chunks = [c["data"] async for c in comm.stream() if c["type"] == "audio"]
-        audio_data = b"".join(chunks)
-        if len(audio_data) > 0:
-            return Response(
-                content=audio_data,
-                media_type="audio/mpeg",
-                headers={
-                    "Cache-Control": "public, max-age=3600",
-                    "Accept-Ranges": "bytes",
-                    "X-TTS-Engine": f"EdgeNeural-{voice}"
-                }
-            )
-    except Exception:
-        pass
-
-    try:
-        gtts_lang = lang if lang in ["hi", "en", "bn", "ta", "te", "mr", "gu", "ml"] else "hi"
-        tts = gTTS(text=clean_text, lang=gtts_lang, slow=False)
-        fp = BytesIO()
-        tts.write_to_fp(fp)
-        fp.seek(0)
+        audio_bytes, media_type, engine = await synthesize_speech(clean_text, lang)
         return Response(
-            content=fp.read(),
-            media_type="audio/mpeg",
+            content=audio_bytes,
+            media_type=media_type,
             headers={
                 "Cache-Control": "public, max-age=3600",
                 "Accept-Ranges": "bytes",
-                "X-TTS-Engine": "gTTS-Fallback"
-            }
+                "X-TTS-Engine": engine,
+            },
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"TTS generation failed: {str(e)}")

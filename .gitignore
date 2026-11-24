@@ -56,3 +56,6 @@ Thumbs.db
 
 # Teamwork scratch & cache
 .taste-skill/
+
+# Local ML / TTS Model Weights (stored on external drive)
+models/

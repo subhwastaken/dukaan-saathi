@@ -182,7 +182,7 @@ export default function DukaanSaathiVoicePage() {
 
   const orbColors = BLOOP_PALETTES[BloopPaletteName.blue];
 
-  const playDukaandaarVoice = (text: string, langOverride?: string) => {
+  const playDukaandaarVoice = async (text: string, langOverride?: string) => {
     if (isMuted) {
       setVoiceState("idle");
       return;
@@ -195,41 +195,19 @@ export default function DukaanSaathiVoicePage() {
       text
     )}&lang=${lang}`;
 
-    if (audioPlayerRef.current) {
-      audioPlayerRef.current.src = ttsUrl;
-      audioPlayerRef.current.play().catch((err) => {
-        console.warn("HTML5 audio autoplay blocked, using browser fallback:", err);
-        fallbackSpeechSynthesis(text, lang);
-      });
-    } else {
-      fallbackSpeechSynthesis(text, lang);
+    const el = audioPlayerRef.current;
+    if (el) {
+      try {
+        el.pause();
+        el.src = ttsUrl;
+        el.load();
+        await el.play();
+        return;
+      } catch (err) {
+        console.warn("Neural TTS playback blocked or interrupted:", err);
+      }
     }
-  };
-
-  const fallbackSpeechSynthesis = (text: string, langCode?: string) => {
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-      const targetLang = langCode || langRef.current;
-      const currentLangObj =
-        INDIAN_LANGUAGES.find((l) => l.code === targetLang) ||
-        INDIAN_LANGUAGES[0];
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = currentLangObj.recCode;
-      utterance.rate = 1.0;
-      utterance.onstart = () => setVoiceState("speaking");
-      utterance.onend = () => {
-        if (isSessionActive) {
-          setVoiceState("listening");
-          startContinuousRecognition();
-        } else {
-          setVoiceState("idle");
-        }
-      };
-      utterance.onerror = () => setVoiceState("idle");
-      window.speechSynthesis.speak(utterance);
-    } else {
-      setVoiceState("idle");
-    }
+    setVoiceState(isSessionActive ? "listening" : "idle");
   };
 
   const handleIncomingTurnData = (data: any) => {
@@ -699,13 +677,7 @@ export default function DukaanSaathiVoicePage() {
                 <OrbBloop
                   size={250}
                   state={currentBloopState}
-                  audioMode={
-                    voiceState === "listening"
-                      ? "mic"
-                      : voiceState === "speaking"
-                      ? "file"
-                      : "ambient"
-                  }
+                  audioMode={voiceState === "speaking" ? "file" : "ambient"}
                   audioElement={audioPlayerRef}
                   bloopColorMain={orbColors.main}
                   bloopColorLow={orbColors.low}
