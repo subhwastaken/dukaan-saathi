@@ -37,12 +37,13 @@ class CustomerVoiceAgent:
         self.name = name
 
     async def extract_order_from_transcript(self, transcript: str, language: str = "hi") -> Dict[str, Any]:
-        """Uses NVIDIA NIM or deterministic regex fallback to extract items & payment method."""
+        """Uses NVIDIA NIM with fast timeout or deterministic fallback to extract items & payment method."""
         if settings.NVIDIA_API_KEY:
             try:
                 client = AsyncOpenAI(
                     base_url=settings.NVIDIA_BASE_URL,
-                    api_key=settings.NVIDIA_API_KEY
+                    api_key=settings.NVIDIA_API_KEY,
+                    timeout=5.0
                 )
                 response = await client.chat.completions.create(
                     model=settings.NVIDIA_MODEL,
@@ -50,16 +51,21 @@ class CustomerVoiceAgent:
                         {"role": "system", "content": EXTRACTION_SYSTEM_PROMPT},
                         {"role": "user", "content": f"Customer Voice Transcript: {transcript}"}
                     ],
-                    temperature=0.1,
-                    response_format={"type": "json_object"}
+                    temperature=0.1
                 )
-                content = response.choices[0].message.content
+                content = response.choices[0].message.content or ""
+                # Extract JSON if enclosed in markdown code fences
+                if "```json" in content:
+                    content = content.split("```json")[1].split("```")[0].strip()
+                elif "```" in content:
+                    content = content.split("```")[1].split("```")[0].strip()
+
                 parsed = json.loads(content)
                 parsed["raw_transcript"] = transcript
                 parsed["detected_language"] = language
                 return parsed
-            except Exception as e:
-                # Fallback to local heuristic parser
+            except Exception:
+                # Fast fallback to heuristic parser
                 pass
 
         # Heuristic Indic parser fallback

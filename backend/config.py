@@ -23,7 +23,7 @@ class Settings(BaseSettings):
     # LLM Inference: NVIDIA NIM (OpenAI compatible)
     NVIDIA_API_KEY: str = Field(default="")
     NVIDIA_BASE_URL: str = "https://integrate.api.nvidia.com/v1"
-    NVIDIA_MODEL: str = "meta/llama-3.3-70b-instruct"
+    NVIDIA_MODEL: str = "mistralai/mistral-large-4-1t-a52b"
 
     # Voice STT: Groq Whisper
     GROQ_API_KEY: str = Field(default="")
