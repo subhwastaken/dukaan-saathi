@@ -13,6 +13,7 @@ from backend.api.routes_customers import router as customers_router
 from backend.api.routes_catalog import router as catalog_router
 from backend.api.routes_events import router as events_router
 from backend.api.routes_webhooks import router as webhooks_router
+from backend.api.routes_conversational import router as conversational_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -55,6 +56,7 @@ app.include_router(customers_router)
 app.include_router(catalog_router)
 app.include_router(events_router)
 app.include_router(webhooks_router)
+app.include_router(conversational_router)
 
 @app.get("/health")
 async def health_check():
