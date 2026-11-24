@@ -11,6 +11,7 @@ import json
 from decimal import Decimal
 from io import BytesIO
 from typing import List, Dict, Any, Optional
+import edge_tts
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response
 from gtts import gTTS
@@ -31,10 +32,39 @@ class ConversationalTurnRequest(BaseModel):
     history: List[Dict[str, str]] = [] # [{"role": "user"|"dukaandaar", "text": "..."}]
     cart: List[Dict[str, Any]] = []
     customer_id: Optional[int] = 1
+    language: Optional[str] = "hi"
+
+INDIC_NEURAL_VOICES = {
+    "hi": "hi-IN-MadhurNeural",       # Hindi (Warm Indian Kirana shopkeeper)
+    "en": "en-IN-PrabhatNeural",      # Indian English (Authentic Indian accent)
+    "kn": "kn-IN-GaganNeural",        # Kannada (Bengaluru Local)
+    "ta": "ta-IN-ValluvarNeural",     # Tamil
+    "te": "te-IN-MohanNeural",        # Telugu
+    "bn": "bn-IN-BashkarNeural",      # Bengali
+    "mr": "mr-IN-ManoharNeural",      # Marathi
+    "gu": "gu-IN-NiranjanNeural",     # Gujarati
+    "ml": "ml-IN-MidhunNeural",       # Malayalam
+    "pa": "hi-IN-MadhurNeural",       # Punjabi
+}
+
+LANGUAGE_INSTRUCTIONS = {
+    "hi": "Speak in natural, colloquial Hindi / Hinglish ('Bhaiya', 'Haanji', 'Bilkul', 'De doon?').",
+    "en": "Speak in natural, colloquial Indian English with authentic Indian shopkeeper cadence ('Yes bhaiya', 'Sure', 'Shall I pack that for you?').",
+    "kn": "Speak in natural, colloquial Kannada ('Banni sir', 'Thagoli', 'Bere enu beku?'). Keep an authentic Bengaluru shopkeeper persona.",
+    "ta": "Speak in natural, colloquial Tamil ('Vanakkam aiya', 'Idhu nalla irukku', 'Potralama?').",
+    "te": "Speak in natural, colloquial Telugu ('Namaskaram andi', 'Idi teesukondi', 'Inkem kavali?').",
+    "bn": "Speak in natural, colloquial Bengali ('Dada', 'Eita bhalo', 'Diye debo?').",
+    "mr": "Speak in natural, colloquial Marathi ('Namaskar bhau', 'He changla ahe', 'Deu ka?').",
+    "gu": "Speak in natural, colloquial Gujarati ('Kem chho bhai', 'Aapideu?').",
+    "ml": "Speak in natural, colloquial Malayalam ('Namaskaram chetta', 'Ithu nallathanu').",
+}
 
 DUKAANDAAR_SYSTEM_PROMPT = """
 You are "Dukaan Saathi" (दुकान साथी) — a friendly, witty, highly experienced Indian Kirana shopkeeper (दुकानदार) in Bengaluru/Delhi.
 You are in a live, real-time voice conversation with a customer.
+
+LANGUAGE INSTRUCTION:
+{language_instruction}
 
 CATALOG INVENTORY STATUS:
 {catalog_context}
@@ -52,7 +82,7 @@ CUSTOMER PROFILE:
 - Available Credit Headroom: ₹{credit_headroom:.2f}
 
 BEHAVIOR RULES:
-1. Speak in natural, colloquial Hindi / Hinglish ("Bhaiya", "Haanji", "Bilkul", "De doon?").
+1. Follow the LANGUAGE INSTRUCTION above.
 2. KEEP SPOKEN REPLIES SHORT (15-25 words max) so it sounds like real-time voice chat, not a lecture!
 3. SMART SUBSTITUTION:
    If the customer asks for an out-of-stock item (like Saffola oil), immediately state it is finished, recommend the in-stock alternative, mention the exact price difference ("₹30 sasta hai"), praise the quality ("ye bhi bohot accha hai"), and ask "wo de doon?".
@@ -64,7 +94,7 @@ BEHAVIOR RULES:
 
 OUTPUT FORMAT (STRICT JSON ONLY):
 {{
-  "dukaandaar_spoken_reply": "Your colloquial Hindi spoken reply",
+  "dukaandaar_spoken_reply": "Your colloquial spoken reply in the requested Indian language",
   "updated_cart": [
     {{"name": "Item Name", "qty": 1.0, "unit": "kg/litre/packet", "price": 135.0}}
   ],
@@ -80,7 +110,8 @@ async def process_dukaandaar_turn(
     message: str,
     history: List[Dict[str, str]],
     cart: List[Dict[str, Any]],
-    customer_id: int = 1
+    customer_id: int = 1,
+    language: str = "hi"
 ) -> Dict[str, Any]:
     # 1. Fetch customer details
     cust_res = await session.execute(select(Customer).where(Customer.id == customer_id))
@@ -100,7 +131,10 @@ async def process_dukaandaar_turn(
         for c in catalog_items
     ])
 
+    lang_instr = LANGUAGE_INSTRUCTIONS.get(language.lower(), LANGUAGE_INSTRUCTIONS["hi"])
+
     system_prompt = DUKAANDAAR_SYSTEM_PROMPT.format(
+        language_instruction=lang_instr,
         catalog_context=catalog_context,
         customer_name=customer.name,
         current_khata=float(current_balance),
@@ -155,16 +189,25 @@ async def process_dukaandaar_turn(
     if not parsed_response:
         # Fallback intelligent conversational response
         msg_lower = message.lower()
+        lang_code = language.lower()
+
         if "saffola" in msg_lower or "सफोला" in msg_lower:
+            sub_replies = {
+                "en": "Bhaiya, Saffola oil is out of stock right now. Take Fortune Sunflower Oil—it is ₹135, ₹30 cheaper and very light quality, shall I give that?",
+                "kn": "ಸರ್, ಸಫೋಲಾ ಎಣ್ಣೆ ಮುಗಿದಿದೆ. ಫಾರ್ಚೂನ್ ಸೂರ್ಯಕಾಂತಿ ಎಣ್ಣೆ ತಗೊಳ್ಳಿ—₹135 ಇದೆ, ₹30 ಕಡಿಮೆ ಮತ್ತು ಉತ್ತಮ ಗುಣಮಟ್ಟದ್ದು, ಕೊಡಲಾ?",
+                "ta": "ஐயா, சஃபோலா எண்ணெய் தீர்ந்துவிட்டது. பார்ச்சூன் சூரியகாந்தி எண்ணெய் வாங்கிக்கோங்க—₹135 தான், ₹30 குறைவு, கொடுக்கட்டுமா?",
+                "te": "అండీ, సఫోలా నూనె అయిపోయింది. ఫార్చూన్ సన్‌ఫ్లవర్ నూనె తీసుకోండి—₹135 మాత్రమే, ₹30 చౌక, ఇవ్వమంటారా?",
+                "bn": "দাদা, সাফোলা তেল তো শেষ হয়ে গেছে। ফরচুন সানফ্লাওয়ার নিয়ে নিন—₹১৩৫ দাম, ₹৩০ সস্তাও আর খুব ভালো, ওটা দিয়ে দেব?",
+            }
             parsed_response = {
-                "dukaandaar_spoken_reply": "भैया, सफोला तेल तो अभी खत्म है। फॉर्च्यून सनफ्लावर ले लो—₹135 का है, ₹30 सस्ता भी है और बहुत बढ़िया भी है, वो दे दूं?",
+                "dukaandaar_spoken_reply": sub_replies.get(lang_code, "भैया, सफोला तेल तो अभी खत्म है। फॉर्च्यून सनफ्लावर ले लो—₹135 का है, ₹30 सस्ता भी है और बहुत बढ़िया भी है, वो दे दूं?"),
                 "updated_cart": cart,
                 "intent": "substitute_suggested",
                 "suggested_substitute": {"original": "Saffola", "replacement": "Fortune Sunflower Oil", "diff": "-₹30"},
                 "khata_approved": False,
                 "razorpay_requested": False
             }
-        elif any(w in msg_lower for w in ["fortune", "फॉर्च्यून", "cheeni", "chini", "चीनी", "tel", "तेल", "de do", "de doon", "haan", "हाँ"]):
+        elif any(w in msg_lower for w in ["fortune", "फॉर्च्यून", "cheeni", "chini", "चीनी", "sugar", "tel", "तेल", "oil", "de do", "de doon", "haan", "हाँ", "yes"]):
             new_cart = list(cart)
             has_fortune = any("Fortune" in i.get("name", "") for i in new_cart)
             has_sugar = any("Sugar" in i.get("name", "") or "चीनी" in i.get("name", "") for i in new_cart)
@@ -174,8 +217,14 @@ async def process_dukaandaar_turn(
                 new_cart.append({"name": "Madhur Pure Sugar", "qty": 2.0, "unit": "kg", "price": 46.0})
             
             total = sum(i["price"] * i["qty"] for i in new_cart)
+            add_replies = {
+                "en": f"Yes bhaiya, added 1 Fortune oil and 2 kg sugar to cart, total is ₹{total:.0f}. Shall I write it in Khata or will you pay via UPI?",
+                "kn": f"ಖಂಡಿತ ಸರ್, 1 ಫಾರ್ಚೂನ್ ಎಣ್ಣೆ ಮತ್ತು 2 ಕೆಜಿ ಸಕ್ಕರೆ ಸೇರಿಸಲಾಗಿದೆ, ಒಟ್ಟು ₹{total:.0f}. ಖಾತೆಗೆ ಬರೆಯಲಾ ಅಥವಾ ಯುಪಿಐ ಮಾಡ್ತೀರಾ?",
+                "bn": f"হ্যাঁ দাদা, ১টা ফরচুন তেল আর ২ কেজি চিনি কার্টে যোগ করে দিয়েছি, মোট ₹{total:.0f} হয়েছে। খাতায় লিখব নাকি UPI করবেন?",
+                "ta": f"சரிங்க ஐயா, 1 பார்ச்சூன் எண்ணெய் மற்றும் 2 கிலோ சர்க்கரை சேர்த்தாச்சு, மொத்தம் ₹{total:.0f}. கணக்கில் எழுதட்டுமா அல்லது UPI செய்றீங்களா?",
+            }
             parsed_response = {
-                "dukaandaar_spoken_reply": f"जी भैया, 1 फॉर्च्यून तेल और 2 किलो चीनी कार्ट में जोड़ दी है, कुल ₹{total:.0f} हुआ। खाते में लिखूं या UPI करेंगे?",
+                "dukaandaar_spoken_reply": add_replies.get(lang_code, f"जी भैया, 1 फॉर्च्यून तेल और 2 किलो चीनी कार्ट में जोड़ दी है, कुल ₹{total:.0f} हुआ। खाते में लिखूं या UPI करेंगे?"),
                 "updated_cart": new_cart,
                 "intent": "item_added",
                 "suggested_substitute": None,
@@ -223,7 +272,8 @@ async def chat_with_dukaandaar(
         message=req.message,
         history=req.history,
         cart=req.cart,
-        customer_id=req.customer_id or 1
+        customer_id=req.customer_id or 1,
+        language=req.language or "hi"
     )
 
 @router.websocket("/ws")
@@ -243,7 +293,8 @@ async def voice_websocket_endpoint(websocket: WebSocket):
                     message=payload.get("message", ""),
                     history=payload.get("history", []),
                     cart=payload.get("cart", []),
-                    customer_id=payload.get("customer_id", 1)
+                    customer_id=payload.get("customer_id", 1),
+                    language=payload.get("language", "hi")
                 )
                 await websocket.send_text(json.dumps({
                     "type": "turn_response",
@@ -259,16 +310,38 @@ async def voice_websocket_endpoint(websocket: WebSocket):
 
 @router.get("/tts")
 @router.head("/tts")
-def generate_voice_tts(text: str = "", lang: str = "hi"):
+async def generate_voice_tts(text: str = "", lang: str = "hi"):
     """
-    Generate authentic Indian colloquial Hindi audio speech stream using gTTS.
-    Returns audio/mpeg stream directly for HTML5 <audio> elements and Web Audio API.
+    Generate authentic Indian speech using Microsoft Edge HD Neural Voices.
+    Supports Hindi, Indian English, Kannada, Tamil, Telugu, Bengali, Marathi, Gujarati, Malayalam.
+    Zero robotic artifacts, realistic prosody and colloquial accent.
+    Falls back gracefully to gTTS if network is restricted.
     """
     clean_text = text.strip()
     if not clean_text:
         return Response(content=b"", media_type="audio/mpeg")
+
+    voice = INDIC_NEURAL_VOICES.get(lang.lower(), "hi-IN-MadhurNeural")
     try:
-        tts = gTTS(text=clean_text, lang=lang, slow=False)
+        comm = edge_tts.Communicate(clean_text, voice)
+        chunks = [c["data"] async for c in comm.stream() if c["type"] == "audio"]
+        audio_data = b"".join(chunks)
+        if len(audio_data) > 0:
+            return Response(
+                content=audio_data,
+                media_type="audio/mpeg",
+                headers={
+                    "Cache-Control": "public, max-age=3600",
+                    "Accept-Ranges": "bytes",
+                    "X-TTS-Engine": f"EdgeNeural-{voice}"
+                }
+            )
+    except Exception:
+        pass
+
+    try:
+        gtts_lang = lang if lang in ["hi", "en", "bn", "ta", "te", "mr", "gu", "ml"] else "hi"
+        tts = gTTS(text=clean_text, lang=gtts_lang, slow=False)
         fp = BytesIO()
         tts.write_to_fp(fp)
         fp.seek(0)
@@ -277,10 +350,12 @@ def generate_voice_tts(text: str = "", lang: str = "hi"):
             media_type="audio/mpeg",
             headers={
                 "Cache-Control": "public, max-age=3600",
-                "Accept-Ranges": "bytes"
+                "Accept-Ranges": "bytes",
+                "X-TTS-Engine": "gTTS-Fallback"
             }
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"TTS generation failed: {str(e)}")
+
 
 

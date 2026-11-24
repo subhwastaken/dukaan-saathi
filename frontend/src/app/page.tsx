@@ -21,7 +21,8 @@ import {
   Send,
   AlertTriangle,
   Receipt,
-  UserCheck
+  UserCheck,
+  Globe
 } from "lucide-react";
 import OrbBloop from "@/components/ui/orb-bloop";
 import GeneratingOrb from "@/components/ui/generating-orb";
@@ -40,6 +41,30 @@ interface MessageTurn {
   role: "user" | "dukaandaar";
   text: string;
 }
+
+const INDIAN_LANGUAGES = [
+  { code: "hi", name: "हिन्दी (Hindi)", recCode: "hi-IN" },
+  { code: "en", name: "English (Indian)", recCode: "en-IN" },
+  { code: "kn", name: "ಕನ್ನಡ (Kannada)", recCode: "kn-IN" },
+  { code: "ta", name: "தமிழ் (Tamil)", recCode: "ta-IN" },
+  { code: "te", name: "తెలుగు (Telugu)", recCode: "te-IN" },
+  { code: "bn", name: "বাংলা (Bengali)", recCode: "bn-IN" },
+  { code: "mr", name: "मराठी (Marathi)", recCode: "mr-IN" },
+  { code: "gu", name: "ગુજરાતી (Gujarati)", recCode: "gu-IN" },
+  { code: "ml", name: "മലയാളം (Malayalam)", recCode: "ml-IN" },
+];
+
+const GREETINGS: Record<string, string> = {
+  hi: "नमस्ते भैया! दुकान साथी में स्वागत है। चीनी, तेल, आटा सब ताजा है, क्या चाहिए बताइए?",
+  en: "Hello bhaiya! Welcome to Dukaan Saathi. Oil, sugar, atta, tea are all fresh in stock, what do you need?",
+  kn: "ನಮಸ್ಕಾರ ಸರ್! ಅಂಗಡಿ ಸಾಥಿಗೆ ಸ್ವಾಗತ. ಎಣ್ಣೆ, ಸಕ್ಕರೆ, ಅಕ್ಕಿ ಎಲ್ಲಾ ಇದೆ, ಏನು ಬೇಕು ಹೇಳಿ?",
+  ta: "வணக்கம் ஐயா! கடை சாதிக்கு வரவேற்கிறோம். சர்க்கரை, எண்ணெய், கோதுமை எல்லாம் இருக்கு, என்ன வேணும்?",
+  te: "నమస్కారం అండి! దుకాణ్ సాథీకి స్వాగతం. నూనె, చక్కెర, పిండి అన్నీ ఉన్నాయి, ఏమి కావాలి?",
+  bn: "নমস্কার দাদা! দোকান সাথীতে স্বাগত। চিনি, তেল, আটা সব ভালো আছে, কি কি লাগবে বলুন?",
+  mr: "नमस्कार भाऊ! दुकान साथीमध्ये स्वागत आहे. तेल, साखर, गहू सर्व ताजे आहे, काय पाहिजे सांगा?",
+  gu: "નમસ્તે ભાઈ! દુકાન સાથીમાં સ્વાગત છે. તેલ, ખાંડ, લોટ બધું તાજું છે, શું જોઈએ છે બોલો?",
+  ml: "നമസ്കാരം ചേട്ടാ! കടയിലേക്ക് സ്വാഗതം. എണ്ണ, പഞ്ചസാര, അരി എല്ലാം ഉണ്ട്, എന്താണ് വേണ്ടത്?",
+};
 
 const TEST_SCENARIOS = [
   {
@@ -66,6 +91,7 @@ const TEST_SCENARIOS = [
 
 export default function DukaanSaathiVoicePage() {
   // Voice & Conversation States
+  const [selectedLanguage, setSelectedLanguage] = useState("hi");
   const [voiceState, setVoiceState] = useState<"idle" | "listening" | "thinking" | "speaking">("idle");
   const [isSessionActive, setIsSessionActive] = useState(false);
   const [userTranscript, setUserTranscript] = useState("");
@@ -160,7 +186,7 @@ export default function DukaanSaathiVoicePage() {
 
     setVoiceState("speaking");
 
-    const ttsUrl = `http://localhost:8000/api/voice/tts?text=${encodeURIComponent(text)}&lang=hi`;
+    const ttsUrl = `http://localhost:8000/api/voice/tts?text=${encodeURIComponent(text)}&lang=${selectedLanguage}`;
 
     if (audioPlayerRef.current) {
       audioPlayerRef.current.src = ttsUrl;
@@ -181,8 +207,9 @@ export default function DukaanSaathiVoicePage() {
   const fallbackSpeechSynthesis = (text: string) => {
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
+      const currentLangObj = INDIAN_LANGUAGES.find((l) => l.code === selectedLanguage) || INDIAN_LANGUAGES[0];
       const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = "hi-IN";
+      utterance.lang = currentLangObj.recCode;
       utterance.rate = 1.0;
       utterance.onstart = () => setVoiceState("speaking");
       utterance.onend = () => {
@@ -251,7 +278,8 @@ export default function DukaanSaathiVoicePage() {
       }
 
       const recognition = new SpeechRec();
-      recognition.lang = "hi-IN";
+      const currentLangObj = INDIAN_LANGUAGES.find((l) => l.code === selectedLanguage) || INDIAN_LANGUAGES[0];
+      recognition.lang = currentLangObj.recCode;
       recognition.continuous = true;
       recognition.interimResults = true;
 
@@ -333,6 +361,7 @@ export default function DukaanSaathiVoicePage() {
           history: updatedHistory.slice(-4),
           cart: cartRef.current,
           customer_id: 1,
+          language: selectedLanguage,
         })
       );
       return;
@@ -348,6 +377,7 @@ export default function DukaanSaathiVoicePage() {
           history: updatedHistory.slice(-4),
           cart: cartRef.current,
           customer_id: 1,
+          language: selectedLanguage,
         }),
       });
 
@@ -481,6 +511,28 @@ export default function DukaanSaathiVoicePage() {
         </div>
 
         <div className="flex items-center gap-3">
+          {/* Indic Language Selector */}
+          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-xs">
+            <Globe className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <select
+              value={selectedLanguage}
+              onChange={(e) => {
+                const newLang = e.target.value;
+                setSelectedLanguage(newLang);
+                const greeting = GREETINGS[newLang] || GREETINGS["hi"];
+                setDukaandaarReply(greeting);
+                playDukaandaarVoice(greeting);
+              }}
+              className="bg-transparent text-xs font-semibold text-zinc-200 focus:outline-none cursor-pointer"
+            >
+              {INDIAN_LANGUAGES.map((l) => (
+                <option key={l.code} value={l.code} className="bg-zinc-950 text-zinc-100">
+                  {l.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
           <button
             onClick={() => setIsMuted(!isMuted)}
             className="p-2 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-300 hover:text-white transition-colors"
