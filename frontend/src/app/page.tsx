@@ -36,7 +36,7 @@ const SAMPLE_VOICE_DEMOS = [
     ]
   },
   {
-    title: "Regular Bahi-Khata Credit",
+    title: "Regular Khata Credit",
     audioTranscript: "aadha kilo toor dal aur ek kilo cheeni khate mein likh do kal subah",
     translation: "Put 500g toor dal and 1kg sugar in my ledger account for tomorrow morning.",
     customer: "Manjunath Gowda (Telegram #1003)",
@@ -109,7 +109,7 @@ export default function LandingPage() {
 
         <h1 className="text-4xl md:text-6xl font-bold tracking-tight text-white max-w-4xl mx-auto leading-tight mb-6">
           Speak your order. <br className="hidden md:inline" />
-          The shop&apos;s agents handle the bill and the bahi-khata.
+          The shop&apos;s agents handle the bill and the khata.
         </h1>
 
         <p className="text-lg md:text-xl text-zinc-400 max-w-2xl mx-auto leading-relaxed mb-10">

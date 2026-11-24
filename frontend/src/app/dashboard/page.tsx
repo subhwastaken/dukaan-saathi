@@ -264,7 +264,7 @@ export default function VendorDashboard() {
               <DollarSign className="w-4 h-4 text-rose-400" />
             </div>
             <div className="text-2xl font-bold text-rose-400 tabular-nums">₹{totalUdhaar.toFixed(2)}</div>
-            <span className="text-[11px] text-zinc-500 mt-1 block">Deterministic Bahi-Khata sum</span>
+            <span className="text-[11px] text-zinc-500 mt-1 block">Deterministic Khata balance</span>
           </div>
 
           <div className="p-5 rounded-xl border border-zinc-800 bg-zinc-900/40">
@@ -348,7 +348,7 @@ export default function VendorDashboard() {
               activeTab === "ledger" ? "bg-zinc-800 text-white" : "text-zinc-400 hover:text-zinc-200"
             }`}
           >
-            Bahi-Khata Ledger ({customers.length})
+            Kirana Khata ({customers.length})
           </button>
           <button
             onClick={() => setActiveTab("catalog")}

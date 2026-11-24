@@ -5,8 +5,12 @@ Formats and sends interactive cards with inline keyboards for:
 2. Customer Split-Payment Counter-Offer Accept/Decline
 3. Razorpay Test Checkout link
 """
+import io
 import httpx
 from typing import Dict, Any, Optional
+import speech_recognition as sr
+from pydub import AudioSegment
+from gtts import gTTS
 from backend.config import settings
 
 TELEGRAM_API_BASE = f"https://api.telegram.org/bot{settings.TELEGRAM_BOT_TOKEN}"
@@ -36,6 +40,62 @@ async def send_telegram_message(
             return resp.json()
     except Exception as e:
         return {"ok": False, "error": str(e)}
+
+async def send_telegram_voice(
+    chat_id: str,
+    voice_bytes: bytes,
+    caption: Optional[str] = None
+) -> Dict[str, Any]:
+    """Sends a voice audio note (.ogg) directly to a Telegram chat."""
+    if not settings.TELEGRAM_BOT_TOKEN or not voice_bytes:
+        return {"ok": True, "mock": True}
+
+    url = f"{TELEGRAM_API_BASE}/sendVoice"
+    files = {"voice": ("soundbox.ogg", voice_bytes, "audio/ogg")}
+    data = {"chat_id": chat_id}
+    if caption:
+        data["caption"] = caption
+        data["parse_mode"] = "HTML"
+
+    try:
+        async with httpx.AsyncClient() as client:
+            resp = await client.post(url, data=data, files=files, timeout=15.0)
+            return resp.json()
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+def transcribe_audio_bytes(audio_bytes: bytes) -> str:
+    """Converts audio bytes (OGG/OGA/MP3) to WAV and transcribes using Indic speech recognition."""
+    try:
+        seg = AudioSegment.from_file(io.BytesIO(audio_bytes))
+        wav_fp = io.BytesIO()
+        seg.export(wav_fp, format="wav")
+        wav_fp.seek(0)
+        r = sr.Recognizer()
+        with sr.AudioFile(wav_fp) as source:
+            audio_data = r.record(source)
+        try:
+            return r.recognize_google(audio_data, language="hi-IN")
+        except sr.UnknownValueError:
+            return r.recognize_google(audio_data, language="en-IN")
+    except Exception as e:
+        print(f"Transcription error: {e}")
+        return ""
+
+def generate_soundbox_voice(text: str, lang: str = "hi") -> bytes:
+    """Generates an OGG Opus audio file for Telegram voice note."""
+    try:
+        tts = gTTS(text=text, lang=lang)
+        mp3_fp = io.BytesIO()
+        tts.write_to_fp(mp3_fp)
+        mp3_fp.seek(0)
+        seg = AudioSegment.from_file(mp3_fp, format="mp3")
+        ogg_fp = io.BytesIO()
+        seg.export(ogg_fp, format="ogg", codec="libopus")
+        return ogg_fp.getvalue()
+    except Exception as e:
+        print(f"TTS generation error: {e}")
+        return b""
 
 async def send_vendor_approval_card(
     chat_id: str,
@@ -107,15 +167,41 @@ async def run_telegram_polling():
                     if text_input.startswith("/start"):
                         welcome_text = (
                             f"🪔 <b>नमस्ते {user_name}! दुकान साथी (Dukaan Saathi) में आपका स्वागत है।</b>\n\n"
-                            f"आप अपना किराना सामान यहाँ बोलकर या लिखकर भेज सकते हैं:\n"
-                            f"<i>उदाहरण: 'भैया 2 किलो चीनी और 1 लीटर तेल उधार पे लिख लो'</i>"
+                            f"आप अपना किराना सामान यहाँ <b>माइक दबाकर बोलें</b> या लिखकर भेजें:\n"
+                            f"<i>उदाहरण: 'भैया 2 किलो चीनी और 1 लीटर तेल खाते में लिख लो'</i>"
                         )
                         await send_telegram_message(chat_id, welcome_text)
                         continue
 
-                    # Process voice or text order
-                    transcript = text_input or "2 किलो चीनी और 1 लीटर तेल"
-                    await send_telegram_message(chat_id, "⏳ <i>ऑर्डर मिल गया है। AI एजेंट्स बिल तैयार कर रहे हैं...</i>")
+                    # Check for voice note or audio file
+                    voice = msg.get("voice") or msg.get("audio")
+                    transcript = ""
+                    if voice:
+                        file_id = voice["file_id"]
+                        f_resp = await client.get(f"{TELEGRAM_API_BASE}/getFile?file_id={file_id}")
+                        if f_resp.status_code == 200:
+                            file_path = f_resp.json().get("result", {}).get("file_path")
+                            if file_path:
+                                audio_url = f"https://api.telegram.org/file/bot{settings.TELEGRAM_BOT_TOKEN}/{file_path}"
+                                a_resp = await client.get(audio_url)
+                                if a_resp.status_code == 200:
+                                    transcript = transcribe_audio_bytes(a_resp.content)
+                        if transcript:
+                            await send_telegram_message(
+                                chat_id,
+                                f"🎙️ <b>पहचाना गया (Spoken Note):</b>\n<i>\"{transcript}\"</i>\n\n⏳ <i>दुकान साथी AI एजेंट्स बिल तैयार कर रहे हैं...</i>"
+                            )
+                        else:
+                            await send_telegram_message(
+                                chat_id,
+                                "⚠️ <i>आवाज़ साफ नहीं सुनाई दी। कृपया दोबारा बोलें या लिखकर भेजें।</i>"
+                            )
+                            continue
+                    elif text_input:
+                        transcript = text_input
+                        await send_telegram_message(chat_id, "⏳ <i>ऑर्डर मिल गया है। AI एजेंट्स बिल तैयार कर रहे हैं...</i>")
+                    else:
+                        continue
 
                     async with AsyncSessionLocal() as session:
                         # Find or create customer
@@ -140,8 +226,8 @@ async def run_telegram_polling():
                     reply_text = (
                         f"✅ <b>ऑर्डर #{order_data['order_id']} तैयार है!</b>\n\n"
                         f"{items_str}\n\n"
-                        f"💰 <b>कुल: ₹{order_data['total_amount']:.2f}</b>\n"
-                        f"📝 <b>उधार (Udhaar): ₹{order_data['udhaar_amount']:.2f}</b>\n"
+                        f"💰 <b>कुल राशि: ₹{order_data['total_amount']:.2f}</b>\n"
+                        f"📝 <b>खाते में (Udhaar): ₹{order_data['udhaar_amount']:.2f}</b>\n"
                     )
                     if order_data['upfront_razorpay_amount'] > 0:
                         reply_text += (
@@ -150,6 +236,16 @@ async def run_telegram_polling():
                         )
 
                     await send_telegram_message(chat_id, reply_text)
+
+                    # Send Soundbox Voice Confirmation note
+                    soundbox_text = f"नमस्ते {user_name}, आपका {order_data['total_amount']:.0f} रुपये का किराना ऑर्डर दुकान साथी में दर्ज हो गया है।"
+                    voice_bytes = generate_soundbox_voice(soundbox_text, lang="hi")
+                    if voice_bytes:
+                        await send_telegram_voice(
+                            chat_id,
+                            voice_bytes,
+                            caption="🔊 <b>दुकान साथी साउंडबॉक्स (Voice Confirmation)</b>"
+                        )
 
             except Exception:
                 await asyncio.sleep(2)

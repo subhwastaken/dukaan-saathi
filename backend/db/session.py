@@ -22,16 +22,23 @@ if "asyncpg" in db_url:
 
 # Ensure engine arguments are handled correctly
 engine_kwargs = {"echo": False, "pool_pre_ping": True}
-if "sqlite" in db_url:
-    engine_kwargs["connect_args"] = {"check_same_thread": False}
-elif "asyncpg" in db_url:
-    # Disable statement caching for PgBouncer / Neon pooled connections, enable SSL
-    engine_kwargs["pool_size"] = 10
-    engine_kwargs["max_overflow"] = 20
+import sys
+if "asyncpg" in db_url:
     engine_kwargs["connect_args"] = {
         "statement_cache_size": 0,
         "ssl": "require"
     }
+    if "pytest" in sys.modules:
+        from sqlalchemy.pool import NullPool
+        engine_kwargs["poolclass"] = NullPool
+    else:
+        engine_kwargs["pool_size"] = 10
+        engine_kwargs["max_overflow"] = 20
+elif "sqlite" in db_url:
+    engine_kwargs["connect_args"] = {"check_same_thread": False}
+    if "pytest" in sys.modules:
+        from sqlalchemy.pool import NullPool
+        engine_kwargs["poolclass"] = NullPool
 
 engine = create_async_engine(db_url, **engine_kwargs)
 AsyncSessionLocal = async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
