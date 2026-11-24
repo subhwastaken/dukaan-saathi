@@ -24,6 +24,7 @@ import {
   UserCheck
 } from "lucide-react";
 import OrbBloop from "@/components/ui/orb-bloop";
+import GeneratingOrb from "@/components/ui/generating-orb";
 import { BloopState } from "@/components/ui/orb-bloop-utils/types";
 import { BLOOP_PALETTES, BloopPaletteName } from "@/components/ui/orb-bloop-utils/palettes";
 import { Button } from "@/components/ui/button";
@@ -549,22 +550,40 @@ export default function DukaanSaathiVoicePage() {
             </div>
           )}
 
-          {/* Center Stage: The Speaking Orb (OrbBloop) */}
+          {/* Center Stage: The Speaking Orb (OrbBloop & GeneratingOrb on task) */}
           <div className="relative flex flex-col items-center justify-center my-auto cursor-pointer" onClick={toggleVoiceSession}>
-            <div className="relative flex items-center justify-center">
-              <OrbBloop
-                size={260}
-                state={currentBloopState}
-                audioMode={voiceState === "speaking" ? "file" : "ambient"}
-                audioElement={audioPlayerRef}
-                bloopColorMain={BLOOP_PALETTES[BloopPaletteName.amber].main}
-                bloopColorLow={BLOOP_PALETTES[BloopPaletteName.amber].low}
-                bloopColorMid={BLOOP_PALETTES[BloopPaletteName.amber].mid}
-                bloopColorHigh={BLOOP_PALETTES[BloopPaletteName.amber].high}
-                watercolorStrength={0.6}
-                watercolorAnimated={true}
-                className="drop-shadow-[0_0_50px_rgba(245,158,11,0.25)] hover:scale-105 transition-transform duration-300"
-              />
+            <div className="relative flex items-center justify-center min-h-[260px] min-w-[260px]">
+              {voiceState === "thinking" ? (
+                <GeneratingOrb
+                  renderer="css"
+                  size={260}
+                  speed={2.2}
+                  text="हिसाब जोड़ रहे हैं..."
+                  showText={true}
+                  highlightColor="#ffffff"
+                  haloColor="#f59e0b"
+                  coreColor="#d97706"
+                  haloColorAlt="#fbbf24"
+                  coreColorAlt="#b45309"
+                  textColor="#ffffff"
+                  playback="play"
+                  className="drop-shadow-[0_0_50px_rgba(245,158,11,0.35)]"
+                />
+              ) : (
+                <OrbBloop
+                  size={260}
+                  state={currentBloopState}
+                  audioMode={voiceState === "speaking" ? "file" : "ambient"}
+                  audioElement={audioPlayerRef}
+                  bloopColorMain={BLOOP_PALETTES[BloopPaletteName.amber].main}
+                  bloopColorLow={BLOOP_PALETTES[BloopPaletteName.amber].low}
+                  bloopColorMid={BLOOP_PALETTES[BloopPaletteName.amber].mid}
+                  bloopColorHigh={BLOOP_PALETTES[BloopPaletteName.amber].high}
+                  watercolorStrength={0.6}
+                  watercolorAnimated={true}
+                  className="drop-shadow-[0_0_50px_rgba(245,158,11,0.25)] hover:scale-105 transition-transform duration-300"
+                />
+              )}
 
               {/* Pulsing ring indicator */}
               <div
@@ -573,6 +592,8 @@ export default function DukaanSaathiVoicePage() {
                     ? "border-cyan-400/40 animate-ping scale-110"
                     : voiceState === "speaking"
                     ? "border-amber-400/40 animate-pulse scale-105"
+                    : voiceState === "thinking"
+                    ? "border-amber-400/60 animate-pulse scale-105"
                     : "border-zinc-800/40"
                 }`}
               />
