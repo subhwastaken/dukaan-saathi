@@ -58,10 +58,12 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
   let p = (uv - vec2<f32>(0.5, 0.5)) * 2.0;
   let dist = length(p);
 
-  // Audio-reactive subtle breathing radius
-  let audioBoost = clamp(ubo.micLevel * 0.55 + ubo.avgMag.x * 0.35, 0.0, 0.5);
-  let breath = sin(ubo.time * (1.8 + ubo.stateSpeak * 2.2)) * 0.015;
-  let radius = 0.90 + breath + audioBoost * 0.06;
+  // Audio-reactive breathing radius and surface ripple
+  let audioBoost = clamp(ubo.micLevel * 0.95 + ubo.avgMag.x * 0.65, 0.0, 1.0);
+  let angle = atan2(p.y, p.x);
+  let voiceRipple = (sin(angle * 3.0 + ubo.time * 5.0) * 0.5 + cos(angle * 5.0 - ubo.time * 4.0) * 0.5) * audioBoost * 0.055;
+  let breath = sin(ubo.time * (1.8 + ubo.stateSpeak * 2.5 + ubo.stateListen * 1.6)) * 0.015;
+  let radius = 0.84 + breath + audioBoost * 0.11 + voiceRipple;
 
   // Crisp anti-aliased sphere mask like ChatGPT voice orb
   let circleMask = 1.0 - smoothstep(radius - 0.018, radius + 0.005, dist);
@@ -70,15 +72,15 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
   }
 
   // Domain-warped watercolor cloud flow inside the sphere
-  let speed = 0.35 + ubo.stateListen * 0.25 + ubo.stateSpeak * 0.65 + ubo.stateThink * 0.55;
-  let t = ubo.time * speed + ubo.cumulativeAudio.x * 0.12;
+  let speed = 0.35 + ubo.stateListen * 0.45 + ubo.stateSpeak * 0.85 + ubo.stateThink * 0.55;
+  let t = ubo.time * speed + ubo.cumulativeAudio.x * 0.28;
 
   let q = vec2<f32>(
     fbm(p * 1.65 + vec2<f32>(t * 0.45, -t * 0.32)),
     fbm(p * 1.65 + vec2<f32>(-t * 0.38 + 5.2, t * 0.41 + 1.3))
   );
 
-  let warpAmt = 0.75 + ubo.watercolorStrength * 0.65 + audioBoost * 0.6;
+  let warpAmt = 0.75 + ubo.watercolorStrength * 0.65 + audioBoost * 1.35;
   let cloud = fbm(p * 1.9 + q * warpAmt + vec2<f32>(0.0, -t * 0.55));
   let plume = fbm(p * 2.6 - q * 0.5 + vec2<f32>(t * 0.2, -t * 0.7));
 

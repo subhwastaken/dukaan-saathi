@@ -135,6 +135,7 @@ export default function DukaanSaathiVoicePage() {
   cartRef.current = cart;
   const langRef = useRef(selectedLanguage);
   langRef.current = selectedLanguage;
+  const taskStartedAtRef = useRef<number>(0);
 
   // Initialize WebSocket connection
   useEffect(() => {
@@ -232,41 +233,53 @@ export default function DukaanSaathiVoicePage() {
   };
 
   const handleIncomingTurnData = (data: any) => {
-    const reply = data.dukaandaar_spoken_reply || "जी भैया, लिख लिया है।";
-    setDukaandaarReply(reply);
-    setHistory((prev) => [...prev, { role: "dukaandaar", text: reply }]);
+    const elapsed = Date.now() - taskStartedAtRef.current;
+    const minTaskMs = 850;
+    const delay = taskStartedAtRef.current > 0 && elapsed < minTaskMs ? minTaskMs - elapsed : 0;
 
-    if (data.suggested_substitute) {
-      setSubstituteAlert(data.suggested_substitute);
+    const applyTurn = () => {
+      const reply = data.dukaandaar_spoken_reply || "जी भैया, लिख लिया है।";
+      setDukaandaarReply(reply);
+      setHistory((prev) => [...prev, { role: "dukaandaar", text: reply }]);
+
+      if (data.suggested_substitute) {
+        setSubstituteAlert(data.suggested_substitute);
+      } else {
+        setSubstituteAlert(null);
+      }
+
+      if (
+        data.updated_cart &&
+        Array.isArray(data.updated_cart) &&
+        data.updated_cart.length > 0
+      ) {
+        setCart(data.updated_cart);
+      }
+
+      if (data.razorpay_requested) {
+        setIsRazorpayOpen(true);
+      }
+      if (data.khata_approved) {
+        const addedTotal = cartRef.current.reduce(
+          (sum, i) => sum + i.price * i.qty,
+          0
+        );
+        setCustomer((prev) => ({
+          ...prev,
+          currentKhata: prev.currentKhata + addedTotal,
+        }));
+        setKhataNotification("खाता स्वीकृत! हिसाब तुरंत बही-खाते में दर्ज हो गया।");
+        setTimeout(() => setKhataNotification(null), 5000);
+      }
+
+      playDukaandaarVoice(reply);
+    };
+
+    if (delay > 0) {
+      setTimeout(applyTurn, delay);
     } else {
-      setSubstituteAlert(null);
+      applyTurn();
     }
-
-    if (
-      data.updated_cart &&
-      Array.isArray(data.updated_cart) &&
-      data.updated_cart.length > 0
-    ) {
-      setCart(data.updated_cart);
-    }
-
-    if (data.razorpay_requested) {
-      setIsRazorpayOpen(true);
-    }
-    if (data.khata_approved) {
-      const addedTotal = cartRef.current.reduce(
-        (sum, i) => sum + i.price * i.qty,
-        0
-      );
-      setCustomer((prev) => ({
-        ...prev,
-        currentKhata: prev.currentKhata + addedTotal,
-      }));
-      setKhataNotification("खाता स्वीकृत! हिसाब तुरंत बही-खाते में दर्ज हो गया।");
-      setTimeout(() => setKhataNotification(null), 5000);
-    }
-
-    playDukaandaarVoice(reply);
   };
 
   const startContinuousRecognition = () => {
@@ -364,10 +377,13 @@ export default function DukaanSaathiVoicePage() {
       setTaskLabel("Adding Item");
     } else if (lower.includes("khate") || lower.includes("खाते")) {
       setTaskLabel("Updating Khata");
+    } else if (lower.includes("upi") || lower.includes("qr") || lower.includes("online") || lower.includes("पे")) {
+      setTaskLabel("Generating QR");
     } else {
       setTaskLabel("Generating");
     }
 
+    taskStartedAtRef.current = Date.now();
     setVoiceState("thinking");
     setUserTranscript(text);
 
@@ -666,13 +682,49 @@ export default function DukaanSaathiVoicePage() {
             </div>
           )}
 
-          {/* Center Stage: Native Blue OrbBloop + Matched GeneratingOrb on Task */}
+          {/* Center Stage: Component 1 (OrbBloop) when idle/listening/speaking, Component 2 (GeneratingOrb) when performing a task */}
           <div
             className="relative flex flex-col items-center justify-center my-auto cursor-pointer z-10"
             onClick={toggleVoiceSession}
           >
-            <div className="relative flex items-center justify-center min-h-[260px] min-w-[260px]">
-              {voiceState === "thinking" ? (
+            <div className="relative flex items-center justify-center h-[260px] w-[260px]">
+              {/* Component 1: OrbBloop — active on idle, listening & speaking (kept mounted for zero WebGPU re-init lag) */}
+              <div
+                className={`absolute inset-0 flex items-center justify-center transition-all duration-300 ${
+                  voiceState === "thinking"
+                    ? "opacity-0 scale-90 pointer-events-none"
+                    : "opacity-100 scale-100"
+                }`}
+              >
+                <OrbBloop
+                  size={250}
+                  state={currentBloopState}
+                  audioMode={
+                    voiceState === "listening"
+                      ? "mic"
+                      : voiceState === "speaking"
+                      ? "file"
+                      : "ambient"
+                  }
+                  audioElement={audioPlayerRef}
+                  bloopColorMain={orbColors.main}
+                  bloopColorLow={orbColors.low}
+                  bloopColorMid={orbColors.mid}
+                  bloopColorHigh={orbColors.high}
+                  watercolorStrength={0.5}
+                  watercolorAnimated={false}
+                  className="drop-shadow-[0_0_55px_rgba(26,128,255,0.35)] hover:scale-105 transition-transform duration-300"
+                />
+              </div>
+
+              {/* Component 2: GeneratingOrb — active while performing a task (checking stock, adding items, updating Khata, generating QR) */}
+              <div
+                className={`absolute inset-0 flex items-center justify-center transition-all duration-300 ${
+                  voiceState === "thinking"
+                    ? "opacity-100 scale-100"
+                    : "opacity-0 scale-95 pointer-events-none"
+                }`}
+              >
                 <GeneratingOrb
                   renderer="css"
                   size={250}
@@ -692,24 +744,10 @@ export default function DukaanSaathiVoicePage() {
                   haloColorAlt="#818cf8"
                   coreColorAlt="#1a33cc"
                   textColor="#ffffff"
-                  playback="play"
+                  playback={voiceState === "thinking" ? "play" : "pause"}
                   className="drop-shadow-[0_0_45px_rgba(26,128,255,0.4)]"
                 />
-              ) : (
-                <OrbBloop
-                  size={250}
-                  state={currentBloopState}
-                  audioMode={voiceState === "speaking" ? "file" : "ambient"}
-                  audioElement={audioPlayerRef}
-                  bloopColorMain={orbColors.main}
-                  bloopColorLow={orbColors.low}
-                  bloopColorMid={orbColors.mid}
-                  bloopColorHigh={orbColors.high}
-                  watercolorStrength={0.5}
-                  watercolorAnimated={false}
-                  className="drop-shadow-[0_0_55px_rgba(26,128,255,0.35)] hover:scale-105 transition-transform duration-300"
-                />
-              )}
+              </div>
             </div>
 
             {/* Dynamic Status Pill */}
@@ -953,7 +991,7 @@ export default function DukaanSaathiVoicePage() {
 
               <Button
                 disabled={cart.length === 0}
-                onClick={() => setIsRazorpayOpen(true)}
+                onClick={() => sendVoiceMessage("ऑनलाइन UPI से पे करूँगा")}
                 className="w-full bg-gradient-to-r from-blue-600 to-sky-500 hover:from-blue-500 hover:to-sky-400 text-white font-bold text-xs py-5 rounded-xl flex items-center justify-center gap-1.5 shadow-lg shadow-blue-600/25"
               >
                 <QrCode className="w-4 h-4" />

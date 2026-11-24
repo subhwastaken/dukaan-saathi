@@ -95,9 +95,9 @@ export function OrbBloop({
         const h = canvas.height;
         const cx = w / 2;
         const cy = h / 2;
-        const speed = p.state === BloopState.speak ? 2.4 : p.state === BloopState.listen ? 1.5 : 1.0;
+        const speed = p.state === BloopState.speak ? 2.6 : p.state === BloopState.listen ? 2.0 : 1.0;
         const t = time * speed;
-        const r = w * 0.45 * (1 + Math.sin(t * 1.4) * 0.015 + micLevel * 0.06);
+        const r = w * 0.41 * (1 + Math.sin(t * 1.4) * 0.018 + micLevel * 0.18);
 
         ctx.clearRect(0, 0, w, h);
         ctx.save();
