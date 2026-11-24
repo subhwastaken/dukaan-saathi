@@ -1,7 +1,7 @@
 """
-Customer Voice Agent (Buyer's Advocate).
-Extracts intent, structured items, quantities, and payment preference from spoken Indic transcripts.
-Uses NVIDIA NIM (OpenAI compatible API) or structured fallback parsing.
+Voice Intake Engine for Dukaan Saathi.
+Listens to real human buyer voice orders in Indic languages (Hindi, Hinglish, Kannada, Indian English).
+Extracts grocery items, quantities, units, and payment preferences using NVIDIA NIM or structured fallback.
 """
 import re
 import json
@@ -10,8 +10,8 @@ from openai import AsyncOpenAI
 from backend.config import settings
 
 EXTRACTION_SYSTEM_PROMPT = """
-You are the Buyer's Advocate Agent for Dukaan Saathi.
-A customer speaks an order in Hindi, Hinglish, Kannada, or Indian English.
+You are the Voice Intake Engine for Dukaan Saathi (दुकान साथी).
+A human customer speaks an order to their local kirana store in Hindi, Hinglish, Kannada, or Indian English.
 Extract the grocery items and their payment preference into strict JSON.
 
 Output format:
@@ -28,12 +28,12 @@ Keywords for payment_preference:
 - "udhaar", "likh lo", "baad mein", "khate mein" -> "udhaar"
 - "online", "gpay", "phonepe", "upi", "qr", "card" -> "razorpay_test"
 - "nagad", "cash" -> "cash"
-Default to "udhaar" if ambiguous or mentioning account/bahi-khata.
+Default to "udhaar" if ambiguous or mentioning account/khata.
 Output ONLY valid JSON.
 """
 
-class CustomerVoiceAgent:
-    def __init__(self, name: str = "Customer Voice Agent"):
+class VoiceIntakeAgent:
+    def __init__(self, name: str = "Voice Intake Engine"):
         self.name = name
 
     async def extract_order_from_transcript(self, transcript: str, language: str = "hi") -> Dict[str, Any]:
@@ -147,3 +147,5 @@ class CustomerVoiceAgent:
             "raw_transcript": transcript,
             "detected_language": language
         }
+
+CustomerVoiceAgent = VoiceIntakeAgent

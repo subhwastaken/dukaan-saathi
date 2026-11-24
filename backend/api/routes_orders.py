@@ -145,7 +145,7 @@ async def simulate_voice_order(
     await band_bus.broadcast_message(
         session=session,
         order_id=order.id,
-        sender_agent="Customer Voice Agent",
+        sender_agent="Voice Intake Engine",
         recipient_agent="Merchant Co-Pilot Agent (Lyzr)",
         message_type="ORDER_PROPOSAL",
         payload={
@@ -174,7 +174,7 @@ async def simulate_voice_order(
         session=session,
         order_id=order.id,
         sender_agent="Merchant Co-Pilot Agent (Lyzr)",
-        recipient_agent="Customer Voice Agent",
+        recipient_agent="Voice Intake Engine",
         message_type=evaluation["message_type"],
         payload={
             "matched_items": evaluation["matched_items"],
