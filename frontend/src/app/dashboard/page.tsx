@@ -7,6 +7,7 @@ import {
   AlertTriangle, ShieldCheck, DollarSign, Users, Package, Activity,
   Sparkles, ExternalLink, Copy
 } from "lucide-react";
+import { ShinyButton } from "@/components/ui/shiny-button";
 
 interface OrderItem {
   name: string;
@@ -332,14 +333,15 @@ export default function VendorDashboard() {
               <option value="razorpay_test">Pay Now (Razorpay UPI)</option>
             </select>
 
-            <button
+            <ShinyButton
+              variant="indigo"
+              size="sm"
               onClick={handleTriggerVoiceSimulation}
               disabled={isSimulating}
-              className="px-4 py-2 rounded-full bg-gradient-to-r from-[#4F46E5] to-[#2563EB] hover:from-[#4338CA] hover:to-[#1D4ED8] text-white font-semibold text-xs shadow-[0_8px_20px_-6px_rgba(37,99,235,0.5)] transition-all flex items-center gap-1.5 disabled:opacity-50"
             >
-              <Send className="w-3.5 h-3.5" />
-              {isSimulating ? "Negotiating..." : "Simulate Spoken Voice Note"}
-            </button>
+              <Send className="w-3.5 h-3.5 text-indigo-300" />
+              <span>{isSimulating ? "Negotiating..." : "Simulate Spoken Voice Note"}</span>
+            </ShinyButton>
           </div>
         </div>
 
@@ -444,13 +446,14 @@ export default function VendorDashboard() {
 
                     {/* 1-Tap Action Buttons */}
                     <div className="flex items-center space-x-2">
-                      <button
+                      <ShinyButton
+                        variant="emerald"
+                        size="sm"
                         onClick={() => handleApprove(selectedOrder.id)}
-                        className="px-4 py-2 bg-[#059669] hover:bg-emerald-700 text-white rounded-full text-xs font-semibold flex items-center gap-1.5 shadow-[0_6px_16px_-4px_rgba(5,150,105,0.4)] transition-all"
                       >
-                        <Check className="w-4 h-4" />
-                        Approve
-                      </button>
+                        <Check className="w-3.5 h-3.5 text-emerald-300" />
+                        <span>Approve</span>
+                      </ShinyButton>
                       <button
                         onClick={() => handleReject(selectedOrder.id)}
                         className="px-4 py-2 bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-600 border border-slate-200 hover:border-rose-200 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-all"
@@ -517,12 +520,13 @@ export default function VendorDashboard() {
                         <span className="font-semibold text-[#059669] block">Razorpay Test Mode Link Active</span>
                         <span className="text-slate-600 text-[11px]">{selectedOrder.razorpay_payment_link_url || "https://rzp.io/i/test_mock"}</span>
                       </div>
-                      <button
+                      <ShinyButton
+                        variant="blue"
+                        size="sm"
                         onClick={() => handleSimulatePayment(selectedOrder.id)}
-                        className="px-4 py-2 bg-[#059669] hover:bg-emerald-700 text-white rounded-full font-semibold text-xs shadow-[0_6px_16px_-4px_rgba(5,150,105,0.35)] transition-all"
                       >
                         Simulate Customer Paid UPI
-                      </button>
+                      </ShinyButton>
                     </div>
                   )}
                 </div>

@@ -36,7 +36,7 @@ import {
   BLOOP_PALETTES,
   BloopPaletteName,
 } from "@/components/ui/orb-bloop-utils/palettes";
-import { Button } from "@/components/ui/button";
+import { ShinyButton } from "@/components/ui/shiny-button";
 
 interface CartItem {
   name: string;
@@ -820,12 +820,11 @@ export default function DukaanSaathiVoicePage() {
               )}
             </button>
 
-            <Link
-              href="/dashboard"
-              className="px-4 py-1.5 rounded-full bg-[#13121E] hover:bg-[#232136] text-white text-xs font-semibold transition-all shadow-sm flex items-center gap-1.5"
-            >
-              <Receipt className="w-3.5 h-3.5 text-sky-300" />
-              <span>Khata Ledger</span>
+            <Link href="/dashboard">
+              <ShinyButton variant="indigo" size="sm">
+                <Receipt className="w-3.5 h-3.5 text-indigo-300" />
+                <span>Khata Ledger</span>
+              </ShinyButton>
             </Link>
           </div>
         </div>
@@ -875,15 +874,16 @@ export default function DukaanSaathiVoicePage() {
                   </span>{" "}
                   (in stock and ready now).
                 </p>
-                <Button
+                <ShinyButton
+                  variant="indigo"
                   size="sm"
                   onClick={() =>
                     sendVoiceMessage(`Add ${substituteAlert.replacement}`)
                   }
-                  className="w-full mt-1 rounded-full bg-gradient-to-r from-[#2563EB] via-[#4F46E5] to-[#6366F1] hover:brightness-105 text-white font-semibold shadow-sm"
+                  className="w-full mt-1"
                 >
                   Add {substituteAlert.replacement}
-                </Button>
+                </ShinyButton>
               </div>
             )}
           </div>
@@ -1037,31 +1037,28 @@ export default function DukaanSaathiVoicePage() {
             </div>
           </div>
 
-          {/* LiveKit Connect / Disconnect Primary Pill CTA */}
+          {/* LiveKit Connect / Disconnect Primary Shiny CTA */}
           <div className="mt-4 flex items-center gap-3 z-10 shrink-0">
-            <button
+            <ShinyButton
+              variant={isLiveKitConnected ? "rose" : "blue"}
+              size="lg"
               disabled={isConnecting}
               onClick={toggleVoiceSession}
-              className={`flex items-center gap-2.5 px-7 py-3 rounded-full font-bold text-xs transition-all shadow-lg disabled:opacity-60 cursor-pointer ${
-                isLiveKitConnected
-                  ? "bg-gradient-to-r from-rose-500 to-red-500 hover:brightness-105 text-white shadow-rose-500/25"
-                  : "bg-gradient-to-r from-[#2563EB] via-[#4F46E5] to-[#6366F1] hover:brightness-105 text-white shadow-indigo-500/30"
-              }`}
             >
               {isLiveKitConnected ? (
                 <>
-                  <MicOff className="w-4 h-4" />
+                  <MicOff className="w-4 h-4 text-rose-300" />
                   <span>End Live Voice</span>
                 </>
               ) : (
                 <>
-                  <Mic className="w-4 h-4" />
+                  <Mic className="w-4 h-4 text-sky-300" />
                   <span>
                     {isConnecting ? "Connecting..." : "Start Live Voice"}
                   </span>
                 </>
               )}
-            </button>
+            </ShinyButton>
           </div>
         </main>
 
@@ -1090,7 +1087,7 @@ export default function DukaanSaathiVoicePage() {
 
             {/* Crafted Anatomy-Asset Isometric Counter Terminal */}
             <div className="mt-3.5 p-3 rounded-2xl bg-gradient-to-br from-white/90 via-indigo-50/40 to-sky-50/60 border border-indigo-100/90 flex items-center gap-3.5 shadow-xs shrink-0">
-              <div className="w-18 h-18 shrink-0 rounded-xl bg-[#13121E] p-1 border border-slate-200/80 shadow-sm flex items-center justify-center">
+              <div className="w-18 h-18 shrink-0 rounded-xl bg-[#FAFBFD] p-1 border border-slate-200/80 shadow-xs flex items-center justify-center">
                 <img
                   src="/assets/kirana-soundbox.svg"
                   alt="Kirana Voice Soundbox and Khata Ledger"
@@ -1118,11 +1115,11 @@ export default function DukaanSaathiVoicePage() {
             <div className="mt-3.5 flex-1 min-h-0 overflow-y-auto pr-1 space-y-2.5">
               {cart.length === 0 ? (
                 <div className="text-center py-8 text-slate-500 text-xs flex flex-col items-center justify-center h-full">
-                  <div className="w-24 h-24 rounded-2xl bg-[#13121E]/95 p-2 mb-3 shadow-md">
+                  <div className="w-28 h-28 rounded-2xl bg-[#FAFBFD] border border-slate-200/80 p-2 mb-3 shadow-sm">
                     <img
                       src="/assets/kirana-soundbox.svg"
                       alt="Empty Kirana Counter"
-                      className="w-full h-full object-contain opacity-95"
+                      className="w-full h-full object-contain"
                     />
                   </div>
                   <p className="text-[#13121E] font-bold text-sm">
@@ -1244,26 +1241,29 @@ export default function DukaanSaathiVoicePage() {
               )}
             </div>
 
-            {/* Checkout Action Pills */}
+            {/* Checkout Action Shiny CTAs */}
             <div className="grid grid-cols-2 gap-2.5">
-              <Button
-                variant="outline"
+              <ShinyButton
+                variant="saffron"
+                size="md"
                 disabled={cart.length === 0}
                 onClick={() => sendVoiceMessage("Put this on my Khata")}
-                className="w-full bg-gradient-to-r from-amber-50 to-orange-50 hover:from-amber-100 hover:to-orange-100 border border-amber-300/90 text-amber-950 font-bold text-xs py-5 rounded-full flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
+                className="w-full"
               >
-                <ShieldCheck className="w-4 h-4 text-orange-600" />
+                <ShieldCheck className="w-4 h-4 text-orange-300" />
                 <span>Add to Khata</span>
-              </Button>
+              </ShinyButton>
 
-              <Button
+              <ShinyButton
+                variant="emerald"
+                size="md"
                 disabled={cart.length === 0}
                 onClick={() => openRazorpayCheckout(null)}
-                className="w-full bg-gradient-to-r from-[#2563EB] via-[#4F46E5] to-[#6366F1] hover:brightness-105 text-white font-bold text-xs py-5 rounded-full flex items-center justify-center gap-1.5 shadow-md shadow-indigo-500/25 cursor-pointer"
+                className="w-full"
               >
-                <QrCode className="w-4 h-4" />
+                <QrCode className="w-4 h-4 text-emerald-300" />
                 <span>Pay via UPI QR</span>
-              </Button>
+              </ShinyButton>
             </div>
           </div>
         </aside>
@@ -1342,12 +1342,15 @@ export default function DukaanSaathiVoicePage() {
               </a>
             )}
 
-            <Button
+            <ShinyButton
+              variant="emerald"
+              size="md"
               onClick={() => completeUpiSettlement(razorpayLink?.link_id)}
-              className="w-full bg-gradient-to-r from-[#2563EB] via-[#4F46E5] to-[#6366F1] hover:brightness-105 text-white font-bold text-xs py-5 rounded-full shadow-md shadow-indigo-500/25 cursor-pointer"
+              className="w-full"
             >
-              Confirm Payment (Test)
-            </Button>
+              <CheckCircle2 className="w-4 h-4 text-emerald-300" />
+              <span>Confirm Payment (Test)</span>
+            </ShinyButton>
           </div>
         </div>
       )}
