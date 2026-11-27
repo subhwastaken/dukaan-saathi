@@ -20,8 +20,13 @@ class ReminderDraftRequest(BaseModel):
 
 @router.get("")
 async def list_customers(session: AsyncSession = Depends(get_db)):
-    res = await session.execute(select(Customer))
-    customers = res.scalars().all()
+    stmt = select(Customer).where(
+        Customer.telegram_id != "walkin_guest",
+        Customer.name.isnot(None),
+        Customer.name != "",
+    )
+    res = await session.execute(stmt)
+    customers = [c for c in res.scalars().all() if (c.name or "").strip()]
     balances = await calculate_all_customer_balances(session)
 
     result = []

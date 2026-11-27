@@ -56,6 +56,7 @@ class VoiceUpiSettleRequest(BaseModel):
     cart: List[Dict[str, Any]]
     language: str = "hi"
     reference_id: Optional[str] = None
+    payment_method: str = "razorpay_upi"
 
 
 class LiveKitTokenRequest(BaseModel):
@@ -68,7 +69,8 @@ class LiveKitTokenRequest(BaseModel):
 class RazorpayLinkRequest(BaseModel):
     customer_id: Optional[int] = None
     amount: float
-    description: Optional[str] = "Dukaan Saathi Kirana Checkout"
+    description: Optional[str] = None
+    mode: str = "upi"
 
 
 LANGUAGE_INSTRUCTIONS = {
@@ -366,8 +368,8 @@ async def settle_voice_upi(
         session=session,
         customer_id=target_customer_id,
         cart_items=req.cart,
-        payment_method="razorpay_test",
-        raw_transcript="Voice Mode Razorpay UPI payment",
+        payment_method=req.payment_method,
+        raw_transcript=f"Voice Mode {req.payment_method} payment",
         language=req.language,
         reference_id=req.reference_id,
     )
@@ -386,17 +388,22 @@ async def create_voice_razorpay_link(
     req: RazorpayLinkRequest,
     session: AsyncSession = Depends(get_db),
 ):
-    """Creates a real Razorpay Test Mode Payment Link + scannable QR PNG for instant phone UPI checkout."""
+    """Creates a real Razorpay Test Mode Payment Link + scannable QR PNG for instant phone UPI/Card checkout."""
     cust = None
     if req.customer_id is not None:
         cust = (await session.execute(select(Customer).where(Customer.id == req.customer_id))).scalar_one_or_none()
     name = cust.name if cust else "Walk-in Customer"
     phone = (cust.phone if cust and cust.phone else "+919876543210")
+    default_desc = (
+        "Dukaan Saathi Card Checkout"
+        if (req.mode or "upi").lower() == "card"
+        else "Dukaan Saathi UPI Checkout"
+    )
     return await create_live_razorpay_qr(
         amount_inr=req.amount,
         customer_name=name,
         customer_phone=phone,
-        description=req.description or f"Dukaan Saathi ({name})",
+        description=req.description or default_desc,
     )
 
 

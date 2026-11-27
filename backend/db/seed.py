@@ -1,11 +1,10 @@
 """
-Seed database with authentic Kirana catalog items (50+ SKUs with Indic aliases)
-and default demo customers.
+Seed database with authentic Kirana catalog items (SKUs with Indic aliases).
 """
 from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from backend.db.models import CatalogItem, Customer
+from backend.db.models import CatalogItem
 
 KIRANA_CATALOG = [
     # Grains & Flours
@@ -58,32 +57,8 @@ KIRANA_CATALOG = [
     {"sku": "SKU-BTR-01", "name": "Amul Butter (100g)", "category": "Dairy", "unit": "packet", "price": 58.00, "stock": 50, "aliases": ["butter", "makhan", "amul butter", "benne"]}
 ]
 
-DEMO_CUSTOMERS = [
-    {
-        "telegram_id": "1001",
-        "name": "Ramesh Kumar",
-        "phone": "+919876543210",
-        "preferred_language": "hi",
-        "credit_limit": 2000.00
-    },
-    {
-        "telegram_id": "1002",
-        "name": "Priya Sharma",
-        "phone": "+919876543211",
-        "preferred_language": "en",
-        "credit_limit": 1500.00
-    },
-    {
-        "telegram_id": "1003",
-        "name": "Manjunath Gowda",
-        "phone": "+919876543212",
-        "preferred_language": "kn",
-        "credit_limit": 3000.00
-    }
-]
-
 async def seed_database(session: AsyncSession):
-    """Inserts initial Kirana catalog and demo customers if table is empty."""
+    """Inserts initial Kirana catalog if catalog_item table is empty."""
     existing_catalog = await session.execute(select(CatalogItem).limit(1))
     if not existing_catalog.scalar_one_or_none():
         for item in KIRANA_CATALOG:
@@ -97,17 +72,4 @@ async def seed_database(session: AsyncSession):
                 aliases_json=item["aliases"]
             )
             session.add(cat_item)
-
-    existing_cust = await session.execute(select(Customer).limit(1))
-    if not existing_cust.scalar_one_or_none():
-        for cust in DEMO_CUSTOMERS:
-            c = Customer(
-                telegram_id=cust["telegram_id"],
-                name=cust["name"],
-                phone=cust["phone"],
-                preferred_language=cust["preferred_language"],
-                credit_limit=Decimal(str(cust["credit_limit"]))
-            )
-            session.add(c)
-
-    await session.commit()
+        await session.commit()

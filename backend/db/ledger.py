@@ -262,36 +262,59 @@ async def settle_voice_order(
             "available_credit": float(max(Decimal("0.00"), credit_limit - new_balance)),
         }
 
-    # UPI / Razorpay settlement
+    # Cash settlement (paid upfront in cash; no ledger PAYMENT entry so Khata balance is not distorted negative)
+    if payment_method == "cash":
+        order = Order(
+            customer_id=customer.id,
+            raw_transcript=raw_transcript or "Voice Mode Cash settlement",
+            detected_language=language,
+            items_json=normalized_items,
+            total_amount=total,
+            upfront_razorpay_amount=Decimal("0.00"),
+            udhaar_amount=Decimal("0.00"),
+            status="paid",
+            payment_method="cash",
+        )
+        session.add(order)
+        await session.flush()
+        await deduct_catalog_stock(session, normalized_items)
+        await session.commit()
+        new_balance = await calculate_customer_balance(session, customer.id)
+        return True, {
+            "order_id": order.id,
+            "total": float(total),
+            "payment_method": "cash",
+            "new_balance": float(new_balance),
+            "credit_limit": float(credit_limit),
+            "available_credit": float(max(Decimal("0.00"), credit_limit - new_balance)),
+        }
+
+    # Razorpay UPI / Card / Test settlement (paid upfront; no ledger PAYMENT entry so Khata balance stays accurate)
+    resolved_method = (
+        payment_method
+        if payment_method in ("razorpay_upi", "razorpay_card", "razorpay_test")
+        else "razorpay_upi"
+    )
     order = Order(
         customer_id=customer.id,
-        raw_transcript=raw_transcript or "Voice Mode Razorpay UPI settlement",
+        raw_transcript=raw_transcript or f"Voice Mode {resolved_method} settlement",
         detected_language=language,
         items_json=normalized_items,
         total_amount=total,
         upfront_razorpay_amount=total,
         udhaar_amount=Decimal("0.00"),
         status="paid",
-        payment_method="razorpay_test",
+        payment_method=resolved_method,
     )
     session.add(order)
     await session.flush()
-
-    await record_payment_entry(
-        session=session,
-        customer_id=customer.id,
-        order_id=order.id,
-        amount=total,
-        reference_id=reference_id or f"voice_upi_{order.id}",
-        approved_by_vendor=True,
-        notes=f"Voice Mode UPI Order #{order.id}",
-    )
     await deduct_catalog_stock(session, normalized_items)
     await session.commit()
     new_balance = await calculate_customer_balance(session, customer.id)
     return True, {
         "order_id": order.id,
         "total": float(total),
+        "payment_method": resolved_method,
         "new_balance": float(new_balance),
         "credit_limit": float(credit_limit),
         "available_credit": float(max(Decimal("0.00"), credit_limit - new_balance)),

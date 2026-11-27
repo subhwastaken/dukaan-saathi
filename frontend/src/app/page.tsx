@@ -20,6 +20,7 @@ import {
   BookBookmark,
   CheckCircle,
   QrCode,
+  CreditCard,
   PaperPlaneTilt,
   WarningDiamond,
   Notebook,
@@ -37,6 +38,7 @@ import {
   BloopPaletteName,
 } from "@/components/ui/orb-bloop-utils/palettes";
 import { ShinyButton } from "@/components/ui/shiny-button";
+import DukaanSaathiLogo from "@/components/ui/dukaan-saathi-logo";
 
 interface CartItem {
   name: string;
@@ -100,7 +102,7 @@ const formatDetectedLanguage = (code: string): string => {
 };
 
 const INITIAL_GREETING =
-  "Welcome to Dukaan Saathi! Tap the orb to talk in English, Hindi, Hinglish, or any regional language.";
+  "Hi! I'm Raju. Tap the orb and tell me what groceries you need — in English, Hindi, or any Indian language.";
 
 export default function DukaanSaathiVoicePage() {
   const [selectedLanguage, setSelectedLanguage] = useState("auto");
@@ -130,6 +132,7 @@ export default function DukaanSaathiVoicePage() {
 
   const [isMuted, setIsMuted] = useState(false);
   const [isRazorpayOpen, setIsRazorpayOpen] = useState(false);
+  const [razorpayMode, setRazorpayMode] = useState<"upi" | "card">("upi");
   const [razorpayLink, setRazorpayLink] = useState<RazorpayLinkInfo | null>(
     null
   );
@@ -149,6 +152,8 @@ export default function DukaanSaathiVoicePage() {
   customerRef.current = customer;
   const customerConfirmedRef = useRef(customerConfirmed);
   customerConfirmedRef.current = customerConfirmed;
+  const razorpayModeRef = useRef<"upi" | "card">(razorpayMode);
+  razorpayModeRef.current = razorpayMode;
   const settlingUpiRef = useRef(false);
 
   const refreshCustomers = () => {
@@ -185,12 +190,17 @@ export default function DukaanSaathiVoicePage() {
     };
   }, []);
 
-  const openRazorpayCheckout = async (preloaded?: RazorpayLinkInfo | null) => {
+  const openRazorpayCheckout = async (
+    preloaded?: RazorpayLinkInfo | null,
+    mode: "upi" | "card" = "upi"
+  ) => {
     const amount = cartRef.current.reduce(
       (acc, item) => acc + item.price * item.qty,
       0
     );
     settlingUpiRef.current = false;
+    setRazorpayMode(mode);
+    razorpayModeRef.current = mode;
     setIsRazorpayOpen(true);
     if (preloaded && preloaded.qr_data_url) {
       setRazorpayLink(preloaded);
@@ -207,6 +217,7 @@ export default function DukaanSaathiVoicePage() {
           customer_id: customerRef.current?.id ?? null,
           amount: Math.max(1, amount),
           description: `Dukaan Saathi (${customerRef.current?.name || "Walk-in Customer"})`,
+          mode,
         }),
       });
       if (res.ok) {
@@ -221,6 +232,9 @@ export default function DukaanSaathiVoicePage() {
   const completeUpiSettlement = async (referenceId?: string) => {
     if (settlingUpiRef.current) return;
     settlingUpiRef.current = true;
+    const activeMode = razorpayModeRef.current;
+    const paymentMethod =
+      activeMode === "card" ? "razorpay_card" : "razorpay_upi";
     const snapshot = [...cartRef.current];
     const paidTotal = snapshot.reduce((acc, i) => acc + i.price * i.qty, 0);
     setIsRazorpayOpen(false);
@@ -234,6 +248,7 @@ export default function DukaanSaathiVoicePage() {
           cart: snapshot,
           language: langRef.current,
           reference_id: referenceId || undefined,
+          payment_method: paymentMethod,
         }),
       });
       if (res.ok) {
@@ -247,7 +262,7 @@ export default function DukaanSaathiVoicePage() {
             : prev
         );
         setKhataNotification(
-          `Razorpay UPI payment confirmed! Order #${info.order_id} (₹${paidTotal.toFixed(0)}) recorded.`
+          `Razorpay ${activeMode === "card" ? "Card" : "UPI"} payment confirmed! Order #${info.order_id} (₹${paidTotal.toFixed(0)}) recorded.`
         );
         setTimeout(() => setKhataNotification(null), 6000);
         refreshCustomers();
@@ -255,7 +270,11 @@ export default function DukaanSaathiVoicePage() {
     } catch { }
     setCart([]);
     publishLiveKitData({ type: "sync_cart", cart: [] });
-    publishLiveKitData({ type: "upi_paid", amount: paidTotal });
+    publishLiveKitData({
+      type: "upi_paid",
+      amount: paidTotal,
+      payment_mode: activeMode,
+    });
     settlingUpiRef.current = false;
   };
 
@@ -427,8 +446,21 @@ export default function DukaanSaathiVoicePage() {
               `${who}'s Khata approved! Order #${msg.ledger_update.order_id} recorded in ledger.`
             );
             setTimeout(() => setKhataNotification(null), 5000);
+          } else if (msg.type === "cash_settled") {
+            const orderId = msg.order_id ?? msg.ledger_update?.order_id ?? "";
+            const cashTotal = Number(
+              msg.total ?? msg.amount ?? msg.ledger_update?.total ?? 0
+            );
+            setCart([]);
+            refreshCustomers();
+            setKhataNotification(
+              `Cash order #${orderId} confirmed! Please hand ₹${cashTotal.toFixed(0)} cash to Raju at the counter.`
+            );
+            setTimeout(() => setKhataNotification(null), 6000);
           } else if (msg.type === "open_razorpay") {
-            openRazorpayCheckout(msg.razorpay_link || null);
+            const mode: "upi" | "card" =
+              msg.payment_mode === "card" ? "card" : "upi";
+            openRazorpayCheckout(msg.razorpay_link || null, mode);
           }
         } catch { }
       });
@@ -651,7 +683,7 @@ export default function DukaanSaathiVoicePage() {
                   }`}
               >
                 <Broadcast weight="duotone" className="w-3.5 h-3.5" />
-                {isLiveKitConnected ? "LiveKit WebRTC" : "Voice Mode"}
+                {isLiveKitConnected ? "Live Voice" : "Voice Counter"}
               </span>
             </div>
 
@@ -963,9 +995,9 @@ export default function DukaanSaathiVoicePage() {
                 />
                 <span>
                   {voiceState === "listening"
-                    ? "Listening live (LiveKit WebRTC)..."
+                    ? "Listening live..."
                     : voiceState === "speaking"
-                      ? "Shopkeeper is speaking (interrupt anytime)..."
+                      ? "Raju is speaking (interrupt anytime)..."
                       : voiceState === "thinking"
                         ? `${taskLabel}...`
                         : "Tap the orb or button to start live voice"}
@@ -1004,7 +1036,7 @@ export default function DukaanSaathiVoicePage() {
             >
               <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[#4F46E5]">
                 <Sparkle weight="duotone" className="w-3.5 h-3.5 text-[#2563EB]" />
-                <span>Dukaan Saathi</span>
+                <span>Raju</span>
               </div>
               <p className="text-[13px] text-[#13121E] font-medium leading-relaxed">
                 {dukaandaarReply}
@@ -1076,15 +1108,15 @@ export default function DukaanSaathiVoicePage() {
                 <div className="flex items-center gap-1.5">
                   <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
                   <span className="text-[10px] font-mono uppercase tracking-wider text-[#2563EB] font-bold">
-                    LiveKit + Khata Synced
+                    Live Synced Counter
                   </span>
                 </div>
                 <p className="text-xs font-bold text-[#13121E] leading-snug">
-                  Full-Duplex Deterministic Billing
+                  Raju&apos;s Smart Kirana Counter
                 </p>
                 <p className="text-[11px] text-slate-600 leading-snug">
-                  Silero VAD + real-time DB Khata ledger &amp; live catalog stock
-                  deduction.
+                  Real-time inventory tracking, Khata ledger &amp; instant Cash,
+                  UPI or Card checkout.
                 </p>
               </div>
             </div>
@@ -1257,11 +1289,17 @@ export default function DukaanSaathiVoicePage() {
           <div className="sarvam-glass bg-white/92 rounded-[28px] p-6 max-w-sm w-full space-y-4 shadow-2xl animate-in zoom-in-95 duration-200">
             <div className="flex items-center justify-between border-b border-slate-200/80 pb-3.5">
               <div className="flex items-center gap-2">
-                <div className="px-2.5 py-1 bg-gradient-to-r from-[#2563EB] to-[#4F46E5] rounded-full text-white font-bold text-[11px] shadow-xs">
-                  Razorpay
+                <div className="w-7 h-7 bg-gradient-to-r from-[#2563EB] to-[#4F46E5] rounded-full text-white flex items-center justify-center shadow-xs">
+                  {razorpayMode === "card" ? (
+                    <CreditCard weight="duotone" className="w-4 h-4" />
+                  ) : (
+                    <QrCode weight="duotone" className="w-4 h-4" />
+                  )}
                 </div>
                 <span className="text-sm font-extrabold text-[#13121E]">
-                  Live Test UPI Checkout
+                  {razorpayMode === "card"
+                    ? "Razorpay Card Checkout"
+                    : "Razorpay UPI Checkout"}
                 </span>
               </div>
               <button
@@ -1306,11 +1344,24 @@ export default function DukaanSaathiVoicePage() {
             </div>
 
             <p className="text-[11px] text-center text-[#4B526E] leading-relaxed">
-              Scan with your phone camera → choose{" "}
-              <span className="text-[#2563EB] font-mono font-semibold">
-                UPI / success@razorpay
-              </span>
-              . Payment confirms here automatically.
+              {razorpayMode === "card" ? (
+                <>
+                  Open Razorpay Card Checkout below or scan on your phone (use
+                  test card{" "}
+                  <span className="text-[#2563EB] font-mono font-semibold">
+                    4111 1111 1111 1111
+                  </span>
+                  ) — confirms here automatically.
+                </>
+              ) : (
+                <>
+                  Scan with your phone camera → choose{" "}
+                  <span className="text-[#2563EB] font-mono font-semibold">
+                    UPI / success@razorpay
+                  </span>
+                  . Payment confirms here automatically.
+                </>
+              )}
             </p>
 
             {razorpayLink?.short_url && razorpayLink.live && (
@@ -1320,7 +1371,11 @@ export default function DukaanSaathiVoicePage() {
                 rel="noopener noreferrer"
                 className="flex items-center justify-center gap-1.5 w-full text-center py-2.5 rounded-full bg-[#13121E] hover:bg-[#232136] text-white font-semibold text-xs transition-all shadow-sm"
               >
-                <span>Open Razorpay Checkout in Browser ↗</span>
+                <span>
+                  {razorpayMode === "card"
+                    ? "Open Razorpay Card Checkout ↗"
+                    : "Open Razorpay Checkout in Browser ↗"}
+                </span>
               </a>
             )}
 

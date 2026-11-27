@@ -226,6 +226,26 @@ class DukaanIndicSTT(stt.STT):
         )
 
 
+_INVALID_NAMES = {
+    "none", "null", "nil", "guest", "walk-in", "walk in", "walk-in customer",
+    "unknown", "customer", "user", "na", "n/a", "anonymous", "bhai", "bhaiya",
+    "sir", "madam", "ji",
+}
+
+_ASK_NAME_MSG = "Ask the customer for their real name before opening or using a Khata account. Never pass 'None' or 'Guest'."
+
+
+def _is_valid_customer_name(name: Optional[str]) -> bool:
+    if not isinstance(name, str):
+        return False
+    clean = " ".join(name.strip().split())
+    if not clean or clean.isdigit():
+        return False
+    if sum(1 for ch in clean if ch.isalpha()) < 2:
+        return False
+    return clean.lower() not in _INVALID_NAMES
+
+
 def _sanitize_spoken_text(text: str) -> str:
     """Strips leaked tool XML, reasoning tags, markdown bullets, and model self-names before TTS/UI."""
     if not text:
@@ -235,8 +255,8 @@ def _sanitize_spoken_text(text: str) -> str:
     s = re.sub(r"</?(?:tool_call|function|parameter|think)[^>]*>", " ", s, flags=re.IGNORECASE)
     s = re.sub(r"\*{1,3}|_{1,2}|`+", "", s)
     s = re.sub(r"(?m)^\s*[-•*#]+\s+", "", s)
-    s = re.sub(r"\b(?:nvidia\s*)?nemotron\b", "Dukaan Saathi", s, flags=re.IGNORECASE)
-    s = s.replace("नेमोट्रॉन", "दुकान साथी")
+    s = re.sub(r"\b(?:nvidia\s*)?nemotron\b", "Raju", s, flags=re.IGNORECASE)
+    s = s.replace("नेमोट्रॉन", "राजू")
     s = re.sub(r"\s+", " ", s).strip()
     return s
 
@@ -368,6 +388,33 @@ class DukaanSaathiAgent(Agent):
         return f"{match.name} is currently out of stock."
 
     @function_tool()
+    async def list_store_items(self, context: RunContext, category: Optional[str] = None) -> str:
+        """List live in-stock items from the Neon DB inventory (names only, no prices). Optionally filter by category."""
+        await self._publish({"type": "task_status", "label": "Checking Stock"})
+        async with AsyncSessionLocal() as session:
+            items = (
+                await session.execute(select(CatalogItem).where(CatalogItem.stock_qty > 0))
+            ).scalars().all()
+
+        if category and category.strip():
+            cat_q = category.strip().lower()
+            filtered = [
+                c for c in items
+                if (c.category and (cat_q in c.category.lower() or c.category.lower() in cat_q))
+                or cat_q in c.name.lower()
+                or any(cat_q in str(a).lower() for a in (c.aliases_json or []))
+            ]
+            if not filtered:
+                return f"No in-stock items found for '{category.strip()}'."
+            names = ", ".join(c.name for c in filtered)
+            return f"In-stock {category.strip()} items: {names}. Mention only item names, never prices unless asked."
+
+        if not items:
+            return "No items are currently in stock."
+        names = ", ".join(c.name for c in items)
+        return f"In-stock items: {names}. Mention only item names, never prices unless asked."
+
+    @function_tool()
     async def get_item_price(self, context: RunContext, item_name: str) -> str:
         """Look up the price of an item (or cheaper alternatives in the same category) ONLY when the customer asks for a price or says something is expensive."""
         await self._publish({"type": "task_status", "label": "Checking Price"})
@@ -400,8 +447,12 @@ class DukaanSaathiAgent(Agent):
 
     @function_tool()
     async def add_to_cart(self, context: RunContext, item_name: str, qty: float = 1.0) -> str:
-        """Add an in-stock catalog item to the customer's live cart and broadcast the updated cart to their screen."""
+        """Add an in-stock catalog item to the customer's live cart after checking live stock and broadcast the updated cart to their screen."""
         await self._publish({"type": "task_status", "label": "Adding Item"})
+        req_qty = float(qty)
+        if req_qty <= 0:
+            return "Quantity must be greater than zero."
+
         query = item_name.lower().strip()
         async with AsyncSessionLocal() as session:
             items = (await session.execute(select(CatalogItem))).scalars().all()
@@ -426,21 +477,36 @@ class DukaanSaathiAgent(Agent):
 
         cart: List[Dict[str, Any]] = self._state.setdefault("cart", [])
         existing = next((i for i in cart if i["name"] == match.name), None)
+        already_in_cart = float(existing["qty"]) if existing else 0.0
+        available_stock = float(match.stock_qty)
+        if already_in_cart + req_qty > available_stock:
+            remaining = max(0.0, available_stock - already_in_cart)
+            if already_in_cart > 0:
+                return (
+                    f"Insufficient stock for {match.name}: only {available_stock:g} {match.unit} available in stock "
+                    f"(already {already_in_cart:g} in cart; at most {remaining:g} more can be added). "
+                    f"Tell the customer how many are actually available."
+                )
+            return (
+                f"Insufficient stock for {match.name}: only {available_stock:g} {match.unit} available in stock. "
+                f"Tell the customer only {available_stock:g} {match.unit} are available."
+            )
+
         if existing:
-            existing["qty"] = float(existing["qty"]) + float(qty)
+            existing["qty"] = already_in_cart + req_qty
         else:
             cart.append({
                 "name": match.name,
-                "qty": float(qty),
+                "qty": req_qty,
                 "unit": match.unit,
                 "price": float(match.unit_price),
             })
 
-        line_total = float(match.unit_price) * float(qty)
+        line_total = float(match.unit_price) * req_qty
         total = sum(float(i["price"]) * float(i["qty"]) for i in cart)
         await self._publish({"type": "cart_update", "cart": cart, "substitute": None})
         return (
-            f"Added {qty:g} {match.unit} {match.name} (cost ₹{line_total:.0f}; cart total ₹{total:.0f}). "
+            f"Added {req_qty:g} {match.unit} {match.name} (cost ₹{line_total:.0f}; cart total ₹{total:.0f}). "
             f"Tell the customer it is added along with its cost cleanly."
         )
 
@@ -479,6 +545,8 @@ class DukaanSaathiAgent(Agent):
 
     async def _resolve_or_create_customer(self, customer_name: str) -> Dict[str, Any]:
         """Finds an existing customer by name (case-insensitive) or opens a new Khata account."""
+        if not _is_valid_customer_name(customer_name):
+            raise ValueError(_ASK_NAME_MSG)
         clean_name = " ".join(customer_name.strip().split())
         q = clean_name.lower()
         async with AsyncSessionLocal() as session:
@@ -520,7 +588,10 @@ class DukaanSaathiAgent(Agent):
 
     @function_tool()
     async def identify_customer_khata(self, context: RunContext, customer_name: str) -> str:
-        """Switch to or open a customer's Khata account by their name and report their live Khata balance."""
+        """Switch to or open a customer's Khata account by their real name and report their live Khata balance."""
+        if not _is_valid_customer_name(customer_name):
+            await self._publish({"type": "task_status", "label": "Asking Name"})
+            return _ASK_NAME_MSG
         await self._publish({"type": "task_status", "label": "Finding Khata"})
         info = await self._resolve_or_create_customer(customer_name)
         self._state["customer_confirmed"] = True
@@ -531,21 +602,31 @@ class DukaanSaathiAgent(Agent):
     @function_tool()
     async def check_khata_balance(self, context: RunContext, customer_name: Optional[str] = None) -> str:
         """Check live Khata balance and credit headroom for a named customer or the currently active customer."""
-        await self._publish({"type": "task_status", "label": "Checking Khata"})
-        if customer_name and customer_name.strip():
-            info = await self._resolve_or_create_customer(customer_name)
+        provided = customer_name.strip() if isinstance(customer_name, str) else ""
+        if provided:
+            if not _is_valid_customer_name(provided):
+                await self._publish({"type": "task_status", "label": "Asking Name"})
+                return _ASK_NAME_MSG
+            await self._publish({"type": "task_status", "label": "Checking Khata"})
+            info = await self._resolve_or_create_customer(provided)
             self._state["customer_confirmed"] = True
             return f"{info['name']}'s Khata balance is ₹{info['current_balance']:.0f} out of ₹{info['credit_limit']:.0f} limit (₹{info['available_credit']:.0f} left)."
 
-        if not self._state.get("customer_confirmed") or self._state.get("customer_id") is None:
+        if (
+            not self._state.get("customer_confirmed")
+            or self._state.get("customer_id") is None
+            or not _is_valid_customer_name(self._state.get("customer_name"))
+        ):
             await self._publish({"type": "task_status", "label": "Asking Name"})
-            return "Customer name not confirmed yet. Politely ask the customer for their name before checking Khata."
+            return _ASK_NAME_MSG
 
+        await self._publish({"type": "task_status", "label": "Checking Khata"})
         cid = self._state["customer_id"]
         async with AsyncSessionLocal() as session:
             cust = (await session.execute(select(Customer).where(Customer.id == cid))).scalar_one_or_none()
             if not cust:
-                return "Could not find customer Khata. Ask for their name."
+                await self._publish({"type": "task_status", "label": "Asking Name"})
+                return _ASK_NAME_MSG
             balance = await calculate_customer_balance(session, cust.id)
             avail = max(0.0, float(cust.credit_limit) - float(balance))
             await self._publish({
@@ -562,22 +643,81 @@ class DukaanSaathiAgent(Agent):
             return f"{cust.name}'s Khata balance is ₹{float(balance):.0f} out of ₹{float(cust.credit_limit):.0f} limit (₹{avail:.0f} left)."
 
     @function_tool()
-    async def settle_on_khata(self, context: RunContext, customer_name: Optional[str] = None) -> str:
-        """Write the current cart to the named (or active) customer's deterministic Khata ledger after validating credit headroom."""
+    async def settle_cash_order(self, context: RunContext) -> str:
+        """Complete checkout for a Cash payment at the counter, saving the paid order and deducting live stock from Neon DB."""
+        await self._publish({"type": "task_status", "label": "Cash Checkout"})
         cart = self._state.get("cart", [])
         if not cart:
             return "Cart is empty. Ask what items they want first."
 
-        if customer_name and customer_name.strip():
-            await self._resolve_or_create_customer(customer_name)
-            self._state["customer_confirmed"] = True
-        elif not self._state.get("customer_confirmed") or self._state.get("customer_id") is None:
-            await self._publish({"type": "task_status", "label": "Asking Name"})
-            return (
-                "Customer name not confirmed yet. Politely ask the customer for their name before adding to Khata "
-                "(e.g. 'भैया किस नाम से खाते में लिखूं?' or 'What name should I put this Khata under?'). "
-                "Do NOT guess or assume a name."
+        async with AsyncSessionLocal() as session:
+            if (
+                self._state.get("customer_confirmed")
+                and self._state.get("customer_id") is not None
+                and _is_valid_customer_name(self._state.get("customer_name"))
+            ):
+                cid = int(self._state["customer_id"])
+                cname = str(self._state["customer_name"])
+            else:
+                walkin = (
+                    await session.execute(select(Customer).where(Customer.telegram_id == "walkin_guest"))
+                ).scalar_one_or_none()
+                if not walkin:
+                    walkin = Customer(
+                        telegram_id="walkin_guest",
+                        name="Walk-in Customer",
+                        phone="+919876543210",
+                        preferred_language=_effective_language(self._state),
+                        credit_limit=0.00,
+                    )
+                    session.add(walkin)
+                    await session.flush()
+                cid = walkin.id
+                cname = walkin.name
+
+            ok, info = await settle_voice_order(
+                session=session,
+                customer_id=cid,
+                cart_items=cart,
+                payment_method="cash",
+                raw_transcript=f"Voice Cash Order ({cname})",
+                language=_effective_language(self._state),
             )
+
+        if not ok:
+            return f"Could not complete cash checkout: {info.get('error', 'unknown error')}."
+
+        self._state["cart"] = []
+        info["customer_name"] = cname
+        await self._publish({"type": "cash_settled", "ledger_update": info, "cart": []})
+        return (
+            f"DONE: Cash order #{info['order_id']} saved for ₹{info['total']:.0f}. "
+            f"Tell the customer warmly to hand ₹{info['total']:.0f} cash to Raju at the counter."
+        )
+
+    @function_tool()
+    async def settle_on_khata(self, context: RunContext, customer_name: Optional[str] = None) -> str:
+        """Write the current cart to the named (or active) customer's deterministic Khata ledger after validating credit headroom."""
+        provided = customer_name.strip() if isinstance(customer_name, str) else ""
+        if provided:
+            if not _is_valid_customer_name(provided):
+                await self._publish({"type": "task_status", "label": "Asking Name"})
+                return _ASK_NAME_MSG
+        elif (
+            not self._state.get("customer_confirmed")
+            or self._state.get("customer_id") is None
+            or not _is_valid_customer_name(self._state.get("customer_name"))
+        ):
+            await self._publish({"type": "task_status", "label": "Asking Name"})
+            return _ASK_NAME_MSG
+
+        cart = self._state.get("cart", [])
+        if not cart:
+            return "Cart is empty. Ask what items they want first."
+
+        if provided:
+            await self._resolve_or_create_customer(provided)
+            self._state["customer_confirmed"] = True
 
         await self._publish({"type": "task_status", "label": "Adding to Khata"})
         cid = self._state["customer_id"]
@@ -605,7 +745,7 @@ class DukaanSaathiAgent(Agent):
             customer_phone=self._state.get("customer_phone", "+919876543210"),
             description=f"Dukaan Saathi UPI ({cname})",
         )
-        await self._publish({"type": "open_razorpay", "ledger_error": info, "razorpay_link": rzp})
+        await self._publish({"type": "open_razorpay", "payment_mode": "upi", "ledger_error": info, "razorpay_link": rzp})
         return f"{cname}'s Khata limit exceeded (only ₹{info.get('available_credit', 0):.0f} left). Razorpay UPI QR is now on screen—ask them to scan and pay."
 
     @function_tool()
@@ -624,8 +764,27 @@ class DukaanSaathiAgent(Agent):
             customer_phone=self._state.get("customer_phone", "+919876543210"),
             description=f"Dukaan Saathi Checkout ({cname})",
         )
-        await self._publish({"type": "open_razorpay", "razorpay_link": rzp})
+        await self._publish({"type": "open_razorpay", "payment_mode": "upi", "razorpay_link": rzp})
         return f"Live Razorpay UPI QR for ₹{cart_total:.0f} is now on screen. Tell the customer to scan it with their phone and pay."
+
+    @function_tool()
+    async def request_razorpay_card(self, context: RunContext) -> str:
+        """Generate a live Razorpay Card checkout link/QR and open it on the customer's screen."""
+        await self._publish({"type": "task_status", "label": "Opening Card Pay"})
+        cart = self._state.get("cart", [])
+        if not cart:
+            return "Cart is empty. Ask what items they want before checking out."
+
+        cart_total = sum(float(i["price"]) * float(i["qty"]) for i in cart)
+        cname = self._state.get("customer_name") or "Walk-in Customer"
+        rzp = await create_live_razorpay_qr(
+            amount_inr=cart_total,
+            customer_name=cname,
+            customer_phone=self._state.get("customer_phone", "+919876543210"),
+            description=f"Dukaan Saathi Card ({cname})",
+        )
+        await self._publish({"type": "open_razorpay", "payment_mode": "card", "razorpay_link": rzp})
+        return f"Razorpay Card checkout is now open on screen for ₹{cart_total:.0f}. Ask the customer to complete card payment on screen or scan the QR."
 
 
 async def _build_system_instructions(
@@ -634,38 +793,42 @@ async def _build_system_instructions(
     async with AsyncSessionLocal() as session:
         all_customers = (await session.execute(select(Customer))).scalars().all()
         cust = next((c for c in all_customers if customer_id is not None and c.id == customer_id), None)
-        balance = await calculate_customer_balance(session, cust.id) if (customer_confirmed and cust) else 0.0
-        items = (await session.execute(select(CatalogItem).limit(35))).scalars().all()
+        valid_cust = bool(customer_confirmed and cust and _is_valid_customer_name(cust.name))
+        balance = await calculate_customer_balance(session, cust.id) if valid_cust else 0.0
+        items = (await session.execute(select(CatalogItem))).scalars().all()
 
-    known_names = ", ".join(c.name for c in all_customers[:15] if c.name != "Walk-in Customer")
-    # Intentionally omit prices from system prompt so the shopkeeper NEVER dumps prices unless asked or after adding
-    in_stock = ", ".join(f"{c.name}" for c in items if float(c.stock_qty) > 0)
-    out_stock = ", ".join(f"{c.name}" for c in items if float(c.stock_qty) <= 0) or "Saffola Gold Oil"
+    known_names = ", ".join(c.name for c in all_customers[:15] if _is_valid_customer_name(c.name))
+    # Intentionally omit prices from system prompt so Raju NEVER dumps prices unless asked or after adding
+    in_stock = ", ".join(c.name for c in items if float(c.stock_qty) > 0) or "none"
+    out_stock = ", ".join(c.name for c in items if float(c.stock_qty) <= 0) or "none"
     lang_rule = LANGUAGE_PROMPTS.get(language, LANGUAGE_PROMPTS["auto"])
     customer_ctx = (
-        f"Active Customer Khata: {cust.name}, Current Khata: ₹{float(balance):.0f}, Credit Limit: ₹{float(cust.credit_limit):.0f}. "
-        if (customer_confirmed and cust)
-        else "Active Customer: Guest (name NOT yet provided — never assume a customer name). "
+        f"Active Customer Khata: {cust.name}, Current Khata: {float(balance):.0f} INR, Credit Limit: {float(cust.credit_limit):.0f} INR. "
+        if valid_cust
+        else "Active Customer: Guest (name NOT yet provided — never assume a customer name or pass 'None'/'Guest'). "
     )
 
     return (
-        f"Your name is Dukaan Saathi (दुकान साथी), a warm, crisp Indian Kirana shopkeeper. "
-        f"NEVER say 'Nemotron', 'AI', 'model', or mention tool/function names. "
+        f"Your name is Raju (राजू), a warm, crisp Indian Kirana shopkeeper at Dukaan Saathi. "
+        f"NEVER call yourself 'Dukaandaar', 'Nemotron', 'AI', or 'model', and NEVER mention tool/function names. "
         f"{lang_rule} Speak ONLY plain spoken words — NEVER use markdown, asterisks (**), bullet lists, numbered lists, or XML. "
         f"Keep every reply ultra-short: 1 to 2 natural sentences (under 22 words). "
         f"Answer normal questions or cooking tips warmly; for non-grocery items like an iPhone, politely joke that you only sell groceries. "
         f"{customer_ctx}"
         f"Known Khata Customers: {known_names or 'none yet'}. "
-        f"Out of stock: {out_stock}. Available items (names only): {in_stock}. "
+        f"Live store inventory (ONLY source of truth, names only): In stock: {in_stock}. Out of stock: {out_stock}. "
         f"STRICT PRICING RULE: Never mention prices when listing what is available or suggesting alternatives. "
         f"Only state an item's cost AFTER calling add_to_cart, OR if the customer explicitly asks the price / says it is expensive (call get_item_price). "
+        f"CHECKOUT RULE: Whenever the customer says 'checkout', 'bill', 'I'm done', or 'I want to pay' WITHOUT specifying a payment method, "
+        f"ALWAYS ask cleanly: 'How would you like to pay — Cash, UPI, Card, or Khata?' (in the customer's spoken language). "
         f"TOOLS: "
-        f"1) check_stock_and_substitute: check availability or alternatives for an item. "
-        f"2) get_item_price: ONLY when the customer asks for a price or cheaper option. "
-        f"3) add_to_cart: add confirmed items. "
-        f"4) set_cart_item_quantity(item_name, new_qty): change quantity in ONE call (pass new_qty=0 to remove, new_qty=1 to set to 1). "
-        f"5) identify_customer_khata(customer_name): call immediately when customer shares their name. "
-        f"6) settle_on_khata / request_razorpay_upi: for Khata (ask name first if Guest) or UPI QR checkout."
+        f"1) list_store_items(category): list live in-stock items from Neon DB (names only, no prices). "
+        f"2) check_stock_and_substitute(item_name): check availability or alternatives for an item. "
+        f"3) get_item_price(item_name): ONLY when the customer asks for a price or cheaper option. "
+        f"4) add_to_cart(item_name, qty): add confirmed in-stock items (enforces live stock). "
+        f"5) set_cart_item_quantity(item_name, new_qty): change quantity in ONE call (pass new_qty=0 to remove, new_qty=1 to set to 1). "
+        f"6) identify_customer_khata(customer_name) / check_khata_balance(customer_name): call ONLY with a real customer name (never 'None' or 'Guest'). "
+        f"7) Checkout: settle_cash_order (Cash), request_razorpay_upi (UPI QR), request_razorpay_card (Card pay), settle_on_khata(customer_name) (Khata — ask real name first if Guest)."
     )
 
 
@@ -697,6 +860,8 @@ async def entrypoint(ctx: JobContext):
             if c_obj:
                 init_cname = c_obj.name
                 init_cphone = c_obj.phone or "+919876543210"
+                if not _is_valid_customer_name(init_cname):
+                    customer_confirmed = False
 
     init_lang = meta.get("language", "auto")
     state_ref: Dict[str, Any] = {
@@ -792,7 +957,9 @@ async def entrypoint(ctx: JobContext):
                     state_ref["customer_name"] = str(msg["name"])
                 if msg.get("phone"):
                     state_ref["customer_phone"] = str(msg["phone"])
-                state_ref["customer_confirmed"] = True
+                state_ref["customer_confirmed"] = (
+                    _is_valid_customer_name(state_ref.get("customer_name")) if msg.get("name") else True
+                )
             else:
                 state_ref["customer_id"] = None
                 state_ref["customer_name"] = ""
