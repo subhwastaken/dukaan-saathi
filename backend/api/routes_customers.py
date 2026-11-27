@@ -10,7 +10,7 @@ from openai import AsyncOpenAI
 
 from backend.db.session import get_db
 from backend.db.models import Customer, LedgerEntry, Order
-from backend.db.ledger import calculate_customer_balance, to_decimal
+from backend.db.ledger import calculate_customer_balance, calculate_all_customer_balances, to_decimal
 from backend.config import settings
 
 router = APIRouter(prefix="/api/customers", tags=["Customers"])
@@ -22,10 +22,11 @@ class ReminderDraftRequest(BaseModel):
 async def list_customers(session: AsyncSession = Depends(get_db)):
     res = await session.execute(select(Customer))
     customers = res.scalars().all()
+    balances = await calculate_all_customer_balances(session)
 
     result = []
     for c in customers:
-        balance = await calculate_customer_balance(session, c.id)
+        balance = balances.get(c.id, to_decimal(0))
         limit = to_decimal(c.credit_limit)
         result.append({
             "id": c.id,
@@ -129,10 +130,10 @@ async def draft_udhaar_reminder(
                 model=settings.NVIDIA_MODEL,
                 messages=[{"role": "user", "content": prompt}],
                 temperature=0.3,
-                max_tokens=80
+                max_tokens=80,
+                extra_body={"chat_template_kwargs": {"enable_thinking": False}},
             )
-            msg = resp.choices[0].message.content or getattr(resp.choices[0].message, "reasoning_content", "") or ""
-            msg = msg.strip().strip('"')
+            msg = (resp.choices[0].message.content or "").strip().strip('"')
             if msg and len(msg) > 10:
                 draft_text = msg
                 break

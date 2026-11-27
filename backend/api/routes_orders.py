@@ -3,11 +3,12 @@ Orders endpoints: creation, voice simulation, approval gate, and settlement.
 """
 from typing import Optional, List, Dict, Any
 from decimal import Decimal
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc
 from pydantic import BaseModel
 
+from backend.config import settings
 from backend.db.session import get_db
 from backend.db.models import Order, Customer, CatalogItem, LedgerEntry, BandMessage
 from backend.db.ledger import approve_order_udhaar, to_decimal
@@ -18,6 +19,12 @@ from backend.agents.settlement_agent import SettlementAgent
 from backend.api.routes_events import event_manager
 
 router = APIRouter(prefix="/api/orders", tags=["Orders"])
+
+
+def require_merchant_auth(x_merchant_key: Optional[str] = Header(None)):
+    """Enforces merchant API key on state-changing routes whenever MERCHANT_API_KEY is configured."""
+    if settings.MERCHANT_API_KEY and x_merchant_key != settings.MERCHANT_API_KEY:
+        raise HTTPException(status_code=401, detail="Invalid or missing merchant API key")
 
 customer_agent = CustomerVoiceAgent()
 merchant_agent = MerchantCopilotAgent()
@@ -48,10 +55,16 @@ async def list_orders(
     res = await session.execute(stmt)
     orders = res.scalars().all()
 
+    # Batch-fetch customers in 1 query instead of N+1
+    customer_ids = list({o.customer_id for o in orders})
+    customers_by_id = {}
+    if customer_ids:
+        cust_res = await session.execute(select(Customer).where(Customer.id.in_(customer_ids)))
+        customers_by_id = {c.id: c for c in cust_res.scalars().all()}
+
     result = []
     for o in orders:
-        cust_res = await session.execute(select(Customer).where(Customer.id == o.customer_id))
-        cust = cust_res.scalar_one_or_none()
+        cust = customers_by_id.get(o.customer_id)
         result.append({
             "id": o.id,
             "customer_id": o.customer_id,
@@ -101,11 +114,13 @@ async def get_order_detail(order_id: int, session: AsyncSession = Depends(get_db
         "created_at": order.created_at.isoformat() if order.created_at else None
     }
 
-@router.post("/simulate-voice")
+@router.post("/simulate-voice", dependencies=[Depends(require_merchant_auth)])
 async def simulate_voice_order(
     req: VoiceSimulateRequest,
     session: AsyncSession = Depends(get_db)
 ):
+    if settings.ENV.lower() == "production":
+        raise HTTPException(status_code=403, detail="Simulation endpoints are disabled in production")
     """
     Simulates end-to-end multi-agent voice ordering.
     1. Customer Voice Agent extracts items & intent.
@@ -229,7 +244,7 @@ async def simulate_voice_order(
         "band_negotiation_history": band_history
     }
 
-@router.post("/{order_id}/approve")
+@router.post("/{order_id}/approve", dependencies=[Depends(require_merchant_auth)])
 async def approve_order(order_id: int, session: AsyncSession = Depends(get_db)):
     """Vendor 1-tap approval gate."""
     res = await session.execute(select(Order).where(Order.id == order_id))
@@ -259,7 +274,7 @@ async def approve_order(order_id: int, session: AsyncSession = Depends(get_db)):
 
     return {"status": "success", "order_status": order.status, "order_id": order.id}
 
-@router.post("/{order_id}/reject")
+@router.post("/{order_id}/reject", dependencies=[Depends(require_merchant_auth)])
 async def reject_order(order_id: int, reason: Optional[str] = None, session: AsyncSession = Depends(get_db)):
     res = await session.execute(select(Order).where(Order.id == order_id))
     order = res.scalar_one_or_none()
@@ -271,9 +286,11 @@ async def reject_order(order_id: int, reason: Optional[str] = None, session: Asy
     await event_manager.broadcast("order_updated", {"order_id": order.id, "status": "rejected"})
     return {"status": "success", "order_id": order.id, "reason": reason or "Vendor rejected"}
 
-@router.post("/{order_id}/simulate-razorpay-paid")
+@router.post("/{order_id}/simulate-razorpay-paid", dependencies=[Depends(require_merchant_auth)])
 async def simulate_razorpay_paid(order_id: int, session: AsyncSession = Depends(get_db)):
-    """Simulates instant Razorpay payment capture callback."""
+    """Simulates instant Razorpay payment capture callback (disabled in production)."""
+    if settings.ENV.lower() == "production":
+        raise HTTPException(status_code=403, detail="Payment simulation is disabled in production")
     res = await session.execute(select(Order).where(Order.id == order_id))
     order = res.scalar_one_or_none()
     if not order:

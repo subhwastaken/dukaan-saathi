@@ -1,5 +1,5 @@
 """
-Deterministic Bahi-Khata Ledger Service.
+Deterministic Khata Ledger Service.
 Strict rule: ALL balances and currency math use Python Decimal.
 The LLM is strictly prohibited from calculating or modifying ledger amounts.
 
@@ -7,10 +7,11 @@ Formula:
 Balance = SUM(Approved Credits) - SUM(Approved Payments)
 """
 from decimal import Decimal, ROUND_HALF_UP
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Tuple
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
-from backend.db.models import LedgerEntry, Customer, Order
+from backend.db.models import LedgerEntry, Customer, Order, CatalogItem
+
 
 def to_decimal(val: Any) -> Decimal:
     """Safe conversion to 2-decimal-place Decimal."""
@@ -18,30 +19,52 @@ def to_decimal(val: Any) -> Decimal:
         return Decimal("0.00")
     return Decimal(str(val)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
+
 async def calculate_customer_balance(session: AsyncSession, customer_id: int) -> Decimal:
     """
-    Computes exact outstanding udhaar balance for a customer.
+    Computes exact outstanding udhaar balance for a customer in a single grouped query.
     Balance = Approved Credits - Approved Payments.
     """
-    # Total approved credits
-    credit_stmt = select(func.coalesce(func.sum(LedgerEntry.amount), 0)).where(
-        LedgerEntry.customer_id == customer_id,
-        LedgerEntry.entry_type == "CREDIT",
-        LedgerEntry.approved_by_vendor == True
+    stmt = (
+        select(LedgerEntry.entry_type, func.coalesce(func.sum(LedgerEntry.amount), 0))
+        .where(
+            LedgerEntry.customer_id == customer_id,
+            LedgerEntry.approved_by_vendor == True,
+        )
+        .group_by(LedgerEntry.entry_type)
     )
-    credits_res = await session.execute(credit_stmt)
-    total_credits = to_decimal(credits_res.scalar() or 0)
+    rows = (await session.execute(stmt)).all()
+    totals = {entry_type: to_decimal(total) for entry_type, total in rows}
+    return to_decimal(totals.get("CREDIT", Decimal("0.00")) - totals.get("PAYMENT", Decimal("0.00")))
 
-    # Total approved payments
-    payment_stmt = select(func.coalesce(func.sum(LedgerEntry.amount), 0)).where(
-        LedgerEntry.customer_id == customer_id,
-        LedgerEntry.entry_type == "PAYMENT",
-        LedgerEntry.approved_by_vendor == True
+
+async def calculate_all_customer_balances(session: AsyncSession) -> Dict[int, Decimal]:
+    """Computes outstanding balances for all customers in ONE SQL query (fixes N+1)."""
+    stmt = (
+        select(
+            LedgerEntry.customer_id,
+            LedgerEntry.entry_type,
+            func.coalesce(func.sum(LedgerEntry.amount), 0),
+        )
+        .where(LedgerEntry.approved_by_vendor == True)
+        .group_by(LedgerEntry.customer_id, LedgerEntry.entry_type)
     )
-    payments_res = await session.execute(payment_stmt)
-    total_payments = to_decimal(payments_res.scalar() or 0)
+    rows = (await session.execute(stmt)).all()
+    credits: Dict[int, Decimal] = {}
+    payments: Dict[int, Decimal] = {}
+    for cid, entry_type, total in rows:
+        dec = to_decimal(total)
+        if entry_type == "CREDIT":
+            credits[cid] = dec
+        elif entry_type == "PAYMENT":
+            payments[cid] = dec
 
-    return to_decimal(total_credits - total_payments)
+    all_ids = set(credits.keys()) | set(payments.keys())
+    return {
+        cid: to_decimal(credits.get(cid, Decimal("0.00")) - payments.get(cid, Decimal("0.00")))
+        for cid in all_ids
+    }
+
 
 async def record_credit_entry(
     session: AsyncSession,
@@ -49,7 +72,7 @@ async def record_credit_entry(
     order_id: Optional[int],
     amount: Decimal,
     approved_by_vendor: bool = False,
-    notes: Optional[str] = None
+    notes: Optional[str] = None,
 ) -> LedgerEntry:
     """Records an udhaar credit entry. Pending by default until vendor approves."""
     amount_dec = to_decimal(amount)
@@ -62,11 +85,12 @@ async def record_credit_entry(
         entry_type="CREDIT",
         amount=amount_dec,
         approved_by_vendor=approved_by_vendor,
-        notes=notes or "Voice order udhaar"
+        notes=notes or "Voice order udhaar",
     )
     session.add(entry)
     await session.flush()
     return entry
+
 
 async def record_payment_entry(
     session: AsyncSession,
@@ -75,21 +99,21 @@ async def record_payment_entry(
     amount: Decimal,
     reference_id: Optional[str] = None,
     approved_by_vendor: bool = True,
-    notes: Optional[str] = None
+    notes: Optional[str] = None,
 ) -> LedgerEntry:
-    """Records a payment entry (Razorpay test, UPI, cash). Approved immediately on payment capture."""
+    """Records a payment entry (Razorpay, UPI, cash) with idempotency on reference_id."""
     amount_dec = to_decimal(amount)
     if amount_dec <= Decimal("0.00"):
         raise ValueError("Payment amount must be greater than zero")
 
-    # Check idempotency if reference_id is provided
+    # Idempotency check: fetch row once without re-reading the consumed cursor
     if reference_id:
-        existing = await session.execute(
+        existing_res = await session.execute(
             select(LedgerEntry).where(LedgerEntry.reference_id == reference_id)
         )
-        if existing.scalar_one_or_none():
-            # Already recorded, idempotent return
-            return existing.scalar_one()
+        existing_entry = existing_res.scalar_one_or_none()
+        if existing_entry is not None:
+            return existing_entry
 
     entry = LedgerEntry(
         customer_id=customer_id,
@@ -98,24 +122,177 @@ async def record_payment_entry(
         amount=amount_dec,
         approved_by_vendor=approved_by_vendor,
         reference_id=reference_id,
-        notes=notes or "Online payment settlement"
+        notes=notes or "Online payment settlement",
     )
     session.add(entry)
     await session.flush()
     return entry
 
+
+async def deduct_catalog_stock(session: AsyncSession, items: List[Dict[str, Any]]) -> None:
+    """Decrements stock_qty for matching catalog items inside the active transaction."""
+    if not items:
+        return
+    names = [str(i.get("name", "")).strip() for i in items if i.get("name")]
+    if not names:
+        return
+    res = await session.execute(select(CatalogItem).where(CatalogItem.name.in_(names)))
+    by_name = {c.name: c for c in res.scalars().all()}
+    for item in items:
+        cat = by_name.get(str(item.get("name", "")).strip())
+        if cat is not None:
+            qty = Decimal(str(item.get("qty", 0)))
+            if qty > 0:
+                new_stock = max(Decimal("0.000"), Decimal(str(cat.stock_qty)) - qty)
+                cat.stock_qty = new_stock
+    await session.flush()
+
+
 async def approve_order_udhaar(
     session: AsyncSession,
-    order_id: int
+    order_id: int,
 ) -> Optional[LedgerEntry]:
-    """Vendor 1-tap approval gate for an order's udhaar."""
+    """Vendor 1-tap approval gate for an order's udhaar (also deducts order stock)."""
     stmt = select(LedgerEntry).where(
         LedgerEntry.order_id == order_id,
-        LedgerEntry.entry_type == "CREDIT"
+        LedgerEntry.entry_type == "CREDIT",
     )
     res = await session.execute(stmt)
     entry = res.scalar_one_or_none()
-    if entry:
+    if entry and not entry.approved_by_vendor:
         entry.approved_by_vendor = True
+        order_res = await session.execute(select(Order).where(Order.id == order_id))
+        order = order_res.scalar_one_or_none()
+        if order and order.items_json:
+            await deduct_catalog_stock(session, order.items_json)
         await session.flush()
     return entry
+
+
+async def settle_voice_order(
+    session: AsyncSession,
+    customer_id: int,
+    cart_items: List[Dict[str, Any]],
+    payment_method: str,
+    raw_transcript: str = "",
+    language: str = "hi",
+    reference_id: Optional[str] = None,
+) -> Tuple[bool, Dict[str, Any]]:
+    """
+    Deterministically settles a live voice cart into Order + LedgerEntry + stock deduction.
+    Locks the Customer row (on Postgres) to prevent concurrent credit-limit race conditions.
+    """
+    if not cart_items:
+        return False, {"error": "Cart is empty"}
+
+    # Lock customer row when dialect supports FOR UPDATE (Postgres); SQLite ignores gracefully
+    cust_stmt = select(Customer).where(Customer.id == customer_id)
+    if session.bind and session.bind.dialect.name != "sqlite":
+        cust_stmt = cust_stmt.with_for_update()
+    customer = (await session.execute(cust_stmt)).scalar_one_or_none()
+    if not customer:
+        return False, {"error": "Customer not found"}
+
+    # Compute exact total strictly in Python Decimal (never trust LLM math)
+    normalized_items = []
+    total = Decimal("0.00")
+    for item in cart_items:
+        qty = Decimal(str(item.get("qty", 1)))
+        price = to_decimal(item.get("price", 0))
+        if qty <= 0 or price <= 0:
+            continue
+        line_total = to_decimal(qty * price)
+        total += line_total
+        normalized_items.append({
+            "name": str(item.get("name", "Item")),
+            "qty": float(qty),
+            "unit": str(item.get("unit", "unit")),
+            "unit_price": float(price),
+            "line_total": float(line_total),
+        })
+
+    total = to_decimal(total)
+    if total <= Decimal("0.00"):
+        return False, {"error": "Invalid cart total"}
+
+    current_balance = await calculate_customer_balance(session, customer.id)
+    credit_limit = to_decimal(customer.credit_limit)
+    headroom = max(Decimal("0.00"), credit_limit - current_balance)
+
+    if payment_method == "udhaar":
+        if total > headroom:
+            return False, {
+                "error": "Credit limit exceeded",
+                "current_balance": float(current_balance),
+                "credit_limit": float(credit_limit),
+                "available_credit": float(headroom),
+                "requested": float(total),
+            }
+
+        order = Order(
+            customer_id=customer.id,
+            raw_transcript=raw_transcript or "Voice Mode Khata settlement",
+            detected_language=language,
+            items_json=normalized_items,
+            total_amount=total,
+            upfront_razorpay_amount=Decimal("0.00"),
+            udhaar_amount=total,
+            status="on_credit",
+            payment_method="udhaar",
+        )
+        session.add(order)
+        await session.flush()
+
+        await record_credit_entry(
+            session=session,
+            customer_id=customer.id,
+            order_id=order.id,
+            amount=total,
+            approved_by_vendor=True,
+            notes=f"Voice Mode Khata Order #{order.id}",
+        )
+        await deduct_catalog_stock(session, normalized_items)
+        await session.commit()
+        new_balance = await calculate_customer_balance(session, customer.id)
+        return True, {
+            "order_id": order.id,
+            "total": float(total),
+            "new_balance": float(new_balance),
+            "credit_limit": float(credit_limit),
+            "available_credit": float(max(Decimal("0.00"), credit_limit - new_balance)),
+        }
+
+    # UPI / Razorpay settlement
+    order = Order(
+        customer_id=customer.id,
+        raw_transcript=raw_transcript or "Voice Mode Razorpay UPI settlement",
+        detected_language=language,
+        items_json=normalized_items,
+        total_amount=total,
+        upfront_razorpay_amount=total,
+        udhaar_amount=Decimal("0.00"),
+        status="paid",
+        payment_method="razorpay_test",
+    )
+    session.add(order)
+    await session.flush()
+
+    await record_payment_entry(
+        session=session,
+        customer_id=customer.id,
+        order_id=order.id,
+        amount=total,
+        reference_id=reference_id or f"voice_upi_{order.id}",
+        approved_by_vendor=True,
+        notes=f"Voice Mode UPI Order #{order.id}",
+    )
+    await deduct_catalog_stock(session, normalized_items)
+    await session.commit()
+    new_balance = await calculate_customer_balance(session, customer.id)
+    return True, {
+        "order_id": order.id,
+        "total": float(total),
+        "new_balance": float(new_balance),
+        "credit_limit": float(credit_limit),
+        "available_credit": float(max(Decimal("0.00"), credit_limit - new_balance)),
+    }

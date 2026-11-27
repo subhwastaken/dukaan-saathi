@@ -1,6 +1,12 @@
 {
   "version": 1,
   "skills": {
+    "anatomy-asset": {
+      "source": "Teddarific/skills",
+      "sourceType": "github",
+      "skillPath": "skills/anatomy-asset/SKILL.md",
+      "computedHash": "570bec92cf329eeed9763432c43a296230ea38a1bcd4c0062b2a3befecdfe33b"
+    },
     "design-taste-frontend": {
       "source": "Leonxlnx/taste-skill",
       "sourceType": "github",

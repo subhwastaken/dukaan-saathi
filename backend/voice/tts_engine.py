@@ -1,6 +1,6 @@
 """
 Hybrid Indic Voice Engine for Dukaan Saathi:
-1. Hindi (hi) & English (en): Local Kokoro-82M ONNX (24kHz studio neural, M4 multi-threaded + LRU cached).
+1. Hindi (hi) & English (en): Local Kokoro-82M ONNX (24kHz studio neural, OGG/Vorbis ~20x smaller than WAV, LRU cached).
 2. Other Indian languages (kn, ta, te, bn, mr, gu, ml, pa):
    - Primary: Sarvam AI Bulbul v2 (when SARVAM_API_KEY is configured in .env).
    - Automatic zero-key fallback: Microsoft Edge HD Neural voices.
@@ -90,11 +90,11 @@ def _get_kokoro():
 
 
 def warmup_tts():
-    """Pre-load and run a tiny dummy inference at server startup so turn #1 has zero cold load stall."""
+    """Pre-load and warm Kokoro ONNX at FastAPI startup so turn #1 has zero load stall."""
     kokoro = _get_kokoro()
     if kokoro is not None:
         try:
-            kokoro.create("जी", voice="hm_omega", speed=1.05, lang="hi")
+            kokoro.create("जी", voice="hm_omega", speed=1.06, lang="hi")
         except Exception:
             pass
 
@@ -113,7 +113,7 @@ def _synthesize_kokoro_sync(text: str, lang: str) -> Optional[Tuple[bytes, str]]
 
     samples, sample_rate = kokoro.create(text, voice=voice, speed=1.06, lang=kokoro_lang)
     buf = BytesIO()
-    sf.write(buf, samples, sample_rate, format="WAV", subtype="PCM_16")
+    sf.write(buf, samples, sample_rate, format="OGG", subtype="VORBIS")
     return buf.getvalue(), f"Kokoro82M-Local-{kokoro_lang}"
 
 
@@ -148,7 +148,7 @@ async def _synthesize_sarvam(text: str, lang: str) -> Optional[Tuple[bytes, str]
 
 async def synthesize_speech(text: str, lang: str = "hi") -> Tuple[bytes, str, str]:
     """
-    Returns (audio_bytes, media_type, engine_label). Uses in-memory LRU cache for instant repeat replies.
+    Returns (audio_bytes, media_type, engine_label). Uses LRU cache for instant repeat replies.
     """
     clean_text = text.strip()
     if not clean_text:
@@ -162,16 +162,16 @@ async def synthesize_speech(text: str, lang: str = "hi") -> Tuple[bytes, str, st
 
     result: Optional[Tuple[bytes, str, str]] = None
 
-    # 1. Local Kokoro-82M ONNX for Hindi & English
+    # 1. Local Kokoro-82M ONNX (OGG/Vorbis ~25KB vs 650KB WAV)
     if lang_code in ("hi", "en"):
         try:
             res = await asyncio.to_thread(_synthesize_kokoro_sync, clean_text, lang_code)
             if res and len(res[0]) > 0:
-                result = (res[0], "audio/wav", res[1])
+                result = (res[0], "audio/ogg", res[1])
         except Exception:
             pass
 
-    # 2. Sarvam AI Bulbul v2 for regional Indian languages (if key is set)
+    # 2. Sarvam AI Bulbul v2 for regional Indian languages (when SARVAM_API_KEY is set)
     if result is None:
         try:
             sarvam_res = await _synthesize_sarvam(clean_text, lang_code)

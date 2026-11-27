@@ -41,6 +41,10 @@ interface MessageTurn {
   text: string;
 }
 
+const BACKEND_URL =
+  process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:8000";
+const WS_URL = BACKEND_URL.replace(/^http/, "ws") + "/api/voice/ws";
+
 const INDIAN_LANGUAGES = [
   { code: "hi", name: "हिन्दी (Hindi)", recCode: "hi-IN" },
   { code: "en", name: "English (Indian)", recCode: "en-IN" },
@@ -135,7 +139,22 @@ export default function DukaanSaathiVoicePage() {
   cartRef.current = cart;
   const langRef = useRef(selectedLanguage);
   langRef.current = selectedLanguage;
-  const taskStartedAtRef = useRef<number>(0);
+
+  // Hydrate real customer Khata balance from DB on mount
+  useEffect(() => {
+    fetch(`${BACKEND_URL}/api/customers/1/ledger`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.customer) {
+          setCustomer({
+            name: `${data.customer.name}`,
+            creditLimit: Number(data.customer.credit_limit) || 2000,
+            currentKhata: Number(data.customer.outstanding_balance) || 0,
+          });
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   // Initialize WebSocket connection
   useEffect(() => {
@@ -143,18 +162,17 @@ export default function DukaanSaathiVoicePage() {
     let reconnectTimer: ReturnType<typeof setTimeout>;
     const connectWS = () => {
       try {
-        ws = new WebSocket("ws://localhost:8000/api/voice/ws");
+        ws = new WebSocket(WS_URL);
         ws.onopen = () => console.log("🎙️ Live Voice WebSocket connected");
         ws.onmessage = (event) => {
           try {
             const res = JSON.parse(event.data);
             if (res.type === "turn_text" && res.data) {
-              // Instant cart, subtitle & action update while audio finishes synthesizing
               handleIncomingTurnData(res.data, false);
             } else if (res.type === "turn_audio" && res.audio_b64) {
               playDukaandaarVoice(res.text || "", undefined, {
                 b64: res.audio_b64,
-                mime: res.audio_mime || "audio/wav",
+                mime: res.audio_mime || "audio/ogg",
               });
             } else if (res.type === "turn_response" && res.data) {
               handleIncomingTurnData(res.data, true);
@@ -202,8 +220,8 @@ export default function DukaanSaathiVoicePage() {
 
     const lang = langOverride || langRef.current;
     const srcUrl = inlineAudio?.b64
-      ? `data:${inlineAudio.mime || "audio/wav"};base64,${inlineAudio.b64}`
-      : `http://localhost:8000/api/voice/tts?text=${encodeURIComponent(
+      ? `data:${inlineAudio.mime || "audio/ogg"};base64,${inlineAudio.b64}`
+      : `${BACKEND_URL}/api/voice/tts?text=${encodeURIComponent(
           text
         )}&lang=${lang}`;
 
@@ -233,27 +251,27 @@ export default function DukaanSaathiVoicePage() {
       setSubstituteAlert(null);
     }
 
-    if (
-      data.updated_cart &&
-      Array.isArray(data.updated_cart) &&
-      data.updated_cart.length > 0
-    ) {
-      setCart(data.updated_cart);
+    if (Array.isArray(data.updated_cart)) {
+      if (data.updated_cart.length > 0 || data.khata_approved) {
+        setCart(data.updated_cart);
+      }
     }
 
     if (data.razorpay_requested) {
       setIsRazorpayOpen(true);
     }
     if (data.khata_approved) {
-      const addedTotal = cartRef.current.reduce(
-        (sum, i) => sum + i.price * i.qty,
-        0
+      if (data.ledger_update && typeof data.ledger_update.new_balance === "number") {
+        setCustomer((prev) => ({
+          ...prev,
+          currentKhata: data.ledger_update.new_balance,
+        }));
+      }
+      setKhataNotification(
+        data.ledger_update?.order_id
+          ? `खाता स्वीकृत! Order #${data.ledger_update.order_id} बही-खाते में दर्ज हो गया।`
+          : "खाता स्वीकृत! हिसाब तुरंत बही-खाते में दर्ज हो गया।"
       );
-      setCustomer((prev) => ({
-        ...prev,
-        currentKhata: prev.currentKhata + addedTotal,
-      }));
-      setKhataNotification("खाता स्वीकृत! हिसाब तुरंत बही-खाते में दर्ज हो गया।");
       setTimeout(() => setKhataNotification(null), 5000);
     }
 
@@ -307,7 +325,7 @@ export default function DukaanSaathiVoicePage() {
               } catch {}
               sendVoiceMessage(transcript);
             }
-          }, 600);
+          }, 1100);
         }
       };
 
@@ -367,7 +385,6 @@ export default function DukaanSaathiVoicePage() {
       setTaskLabel("Generating");
     }
 
-    taskStartedAtRef.current = Date.now();
     setVoiceState("thinking");
     setUserTranscript(text);
 
@@ -388,7 +405,7 @@ export default function DukaanSaathiVoicePage() {
     }
 
     try {
-      const res = await fetch("http://localhost:8000/api/voice/dukaandaar-chat", {
+      const res = await fetch(`${BACKEND_URL}/api/voice/dukaandaar-chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -838,13 +855,40 @@ export default function DukaanSaathiVoicePage() {
               </span>
             </div>
 
+            {/* Crafted Anatomy-Asset Isometric Counter Terminal & Soundbox Header */}
+            <div className="mt-3 p-3 rounded-xl bg-gradient-to-br from-slate-900/90 via-[#080d1a] to-blue-950/30 border border-slate-800/90 flex items-center gap-3.5">
+              <img
+                src="/assets/kirana-soundbox.svg"
+                alt="Kirana Voice Soundbox and Khata Ledger"
+                className="w-20 h-20 shrink-0 rounded-lg border border-slate-800/80 bg-[#05070e]"
+              />
+              <div className="min-w-0 space-y-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="h-1.5 w-1.5 rounded-full bg-sky-400 animate-pulse" />
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-sky-400 font-semibold">
+                    Soundbox + Khata Synced
+                  </span>
+                </div>
+                <p className="text-xs font-semibold text-slate-100 leading-snug">
+                  Live Deterministic Billing
+                </p>
+                <p className="text-[11px] text-slate-400 leading-snug">
+                  Every voice order writes to Postgres Khata &amp; deducts live catalog stock.
+                </p>
+              </div>
+            </div>
+
             {/* Cart Items List */}
-            <div className="mt-4 space-y-2.5 max-h-[42vh] overflow-y-auto pr-1">
+            <div className="mt-3 space-y-2.5 max-h-[34vh] overflow-y-auto pr-1">
               {cart.length === 0 ? (
-                <div className="text-center py-12 text-slate-500 text-xs">
-                  <ShoppingBag className="w-8 h-8 mx-auto mb-2 opacity-30" />
-                  <p>आपकी टोकरी खाली है।</p>
-                  <p className="mt-1 text-[11px] text-slate-600">
+                <div className="text-center py-8 text-slate-500 text-xs flex flex-col items-center">
+                  <img
+                    src="/assets/kirana-soundbox.svg"
+                    alt="Empty Kirana Counter"
+                    className="w-28 h-28 opacity-85 mb-2"
+                  />
+                  <p className="text-slate-300 font-medium">आपकी टोकरी खाली है।</p>
+                  <p className="mt-1 text-[11px] text-slate-500">
                     माइक पर बोलें: &ldquo;1 किलो चीनी और तेल दे दो&rdquo;
                   </p>
                 </div>
@@ -1022,12 +1066,36 @@ export default function DukaanSaathiVoicePage() {
             </p>
 
             <Button
-              onClick={() => {
+              onClick={async () => {
+                const paidTotal = cartTotal;
+                const snapshot = [...cart];
                 setIsRazorpayOpen(false);
+                try {
+                  const res = await fetch(`${BACKEND_URL}/api/voice/settle-upi`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      customer_id: 1,
+                      cart: snapshot,
+                      language: langRef.current,
+                    }),
+                  });
+                  if (res.ok) {
+                    const info = await res.json();
+                    setCustomer((prev) => ({
+                      ...prev,
+                      currentKhata: info.new_balance ?? prev.currentKhata,
+                    }));
+                    setKhataNotification(
+                      `UPI भुगतान सफल! Order #${info.order_id} (₹${paidTotal.toFixed(0)}) दर्ज हो गया।`
+                    );
+                    setTimeout(() => setKhataNotification(null), 5000);
+                  }
+                } catch {}
                 setCart([]);
                 playDukaandaarVoice(
                   "धन्यवाद भैया! ₹" +
-                    cartTotal.toFixed(0) +
+                    paidTotal.toFixed(0) +
                     " का भुगतान प्राप्त हो गया है।"
                 );
               }}

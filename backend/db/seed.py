@@ -24,6 +24,7 @@ KIRANA_CATALOG = [
     {"sku": "SKU-DL-05", "name": "Rajma Chitra", "category": "Pulses", "unit": "kg", "price": 150.00, "stock": 30, "aliases": ["rajma", "kidney beans", "lal rajma"]},
 
     # Oils & Ghee
+    {"sku": "SKU-OIL-00", "name": "Saffola Gold Oil", "category": "Edible Oil", "unit": "litre", "price": 165.00, "stock": 0, "aliases": ["saffola", "saffola oil", "saffola gold"]},
     {"sku": "SKU-OIL-01", "name": "Fortune Sunlite Sunflower Oil", "category": "Edible Oil", "unit": "litre", "price": 135.00, "stock": 45, "aliases": ["tel", "oil", "sunflower oil", "fortune oil", "meetha tel"]},
     {"sku": "SKU-OIL-02", "name": "Engine Sarson Mustard Oil", "category": "Edible Oil", "unit": "litre", "price": 160.00, "stock": 35, "aliases": ["sarson tel", "mustard oil", "kacche ghani tel", "sasive enne"]},
     {"sku": "SKU-GHE-01", "name": "Amul Pure Ghee", "category": "Dairy & Ghee", "unit": "kg", "price": 620.00, "stock": 20, "aliases": ["ghee", "desi ghee", "amul ghee", "tuppa"]},

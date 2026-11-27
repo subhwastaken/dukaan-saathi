@@ -17,13 +17,17 @@ class Settings(BaseSettings):
     BACKEND_PORT: int = 8000
     BACKEND_PUBLIC_URL: str = "http://localhost:8000"
 
+    # Security & CORS
+    CORS_ORIGINS: str = Field(default="http://localhost:3000,http://127.0.0.1:3000")
+    MERCHANT_API_KEY: str = Field(default="")
+
     # Database: Default to local SQLite if Neon DATABASE_URL is not set
     DATABASE_URL: str = Field(default="sqlite+aiosqlite:///dukaan.db")
 
-    # LLM Inference: Dual NVIDIA NIM (OpenAI compatible)
-    NVIDIA_API_KEY: str = Field(default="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")
-    NVIDIA_API_KEY_CUSTOMER: str = Field(default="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")
-    NVIDIA_API_KEY_MERCHANT: str = Field(default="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")
+    # LLM Inference: Dual NVIDIA NIM (OpenAI compatible — loaded strictly from .env)
+    NVIDIA_API_KEY: str = Field(default="")
+    NVIDIA_API_KEY_CUSTOMER: str = Field(default="")
+    NVIDIA_API_KEY_MERCHANT: str = Field(default="")
     NVIDIA_BASE_URL: str = "https://integrate.api.nvidia.com/v1"
     NVIDIA_MODEL: str = "nvidia/nemotron-3.5-lightning-30b-a3b"
 

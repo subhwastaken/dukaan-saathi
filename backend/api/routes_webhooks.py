@@ -23,10 +23,10 @@ async def telegram_webhook(
     session: AsyncSession = Depends(get_db)
 ):
     """Processes incoming Telegram updates."""
-    # Optional secret verification if set
-    if settings.TELEGRAM_SECRET_TOKEN and x_telegram_bot_api_secret_token:
-        if x_telegram_bot_api_secret_token != settings.TELEGRAM_SECRET_TOKEN:
-            raise HTTPException(status_code=403, detail="Invalid Telegram secret token")
+    # Enforce secret token whenever configured (reject missing or mismatched header)
+    if settings.TELEGRAM_SECRET_TOKEN:
+        if not x_telegram_bot_api_secret_token or x_telegram_bot_api_secret_token != settings.TELEGRAM_SECRET_TOKEN:
+            raise HTTPException(status_code=403, detail="Invalid or missing Telegram secret token")
 
     body = await request.json()
 
@@ -58,11 +58,10 @@ async def razorpay_webhook(
     """Verifies Razorpay HMAC signature and confirms test payments."""
     raw_body = await request.body()
 
-    # Verify signature if configured
-    if settings.RAZORPAY_WEBHOOK_SECRET and x_razorpay_signature:
-        valid = RazorpayTestClient.verify_webhook_signature(raw_body, x_razorpay_signature)
-        if not valid:
-            raise HTTPException(status_code=400, detail="Invalid Razorpay webhook signature")
+    # Enforce HMAC signature whenever webhook secret is configured
+    if settings.RAZORPAY_WEBHOOK_SECRET:
+        if not x_razorpay_signature or not RazorpayTestClient.verify_webhook_signature(raw_body, x_razorpay_signature):
+            raise HTTPException(status_code=400, detail="Invalid or missing Razorpay webhook signature")
 
     payload = await request.json()
     event_type = payload.get("event")

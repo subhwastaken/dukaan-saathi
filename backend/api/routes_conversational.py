@@ -1,21 +1,16 @@
 """
 Conversational Kirana Dukaandaar Agent (Voice Mode).
-Acts as an authentic, culturally intelligent Indian Kirana store owner.
 Handles:
-1. Real-time spoken dialogue in Hindi/Hinglish/English.
-2. Smart inventory substitution: if an item is out of stock (e.g. Saffola), recommends the in-stock alternative (e.g. Fortune), states exact price difference, quality guarantee, and asks for confirmation.
-3. Live Cart synchronization.
-4. Instant Khata (Udhaar) limit validation & Razorpay UPI checkout.
+1. Real-time multilingual dialogue (9 Indian languages + Indian English) with no-think fast NIM inference.
+2. DB-backed stock checking & smart substitution (items with stock_qty <= 0).
+3. Deterministic Khata & UPI settlement persisted directly into Order + LedgerEntry + stock deduction.
+4. Two-stage WebSocket streaming (instant text/cart -> compressed inline audio).
 """
 import base64
 import json
-from decimal import Decimal
-from io import BytesIO
 from typing import List, Dict, Any, Optional
-import edge_tts
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response
-from gtts import gTTS
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -24,12 +19,12 @@ from openai import AsyncOpenAI
 from backend.config import settings
 from backend.db.session import get_db, AsyncSessionLocal
 from backend.db.models import CatalogItem, Customer
-from backend.db.ledger import calculate_customer_balance
+from backend.db.ledger import calculate_customer_balance, settle_voice_order
+from backend.api.routes_events import event_manager
 from backend.voice.tts_engine import synthesize_speech
 
 router = APIRouter(prefix="/api/voice", tags=["Conversational Voice Mode"])
 
-# Persistent pooled AsyncOpenAI client (avoids per-turn TLS handshake latency)
 _nim_client: Optional[AsyncOpenAI] = None
 
 
@@ -46,28 +41,24 @@ def _get_nim_client() -> Optional[AsyncOpenAI]:
         )
     return _nim_client
 
+
 class ConversationalTurnRequest(BaseModel):
     message: str
-    history: List[Dict[str, str]] = [] # [{"role": "user"|"dukaandaar", "text": "..."}]
+    history: List[Dict[str, str]] = []
     cart: List[Dict[str, Any]] = []
     customer_id: Optional[int] = 1
     language: Optional[str] = "hi"
 
-INDIC_NEURAL_VOICES = {
-    "hi": "hi-IN-MadhurNeural",       # Hindi (Warm Indian Kirana shopkeeper)
-    "en": "en-IN-PrabhatNeural",      # Indian English (Authentic Indian accent)
-    "kn": "kn-IN-GaganNeural",        # Kannada (Bengaluru Local)
-    "ta": "ta-IN-ValluvarNeural",     # Tamil
-    "te": "te-IN-MohanNeural",        # Telugu
-    "bn": "bn-IN-BashkarNeural",      # Bengali
-    "mr": "mr-IN-ManoharNeural",      # Marathi
-    "gu": "gu-IN-NiranjanNeural",     # Gujarati
-    "ml": "ml-IN-MidhunNeural",       # Malayalam
-    "pa": "hi-IN-MadhurNeural",       # Punjabi
-}
+
+class VoiceUpiSettleRequest(BaseModel):
+    customer_id: int = 1
+    cart: List[Dict[str, Any]]
+    language: str = "hi"
+    reference_id: Optional[str] = None
+
 
 LANGUAGE_INSTRUCTIONS = {
-    "hi": "Reply ONLY in pure Devanagari Hindi script (never Romanized Hinglish). Example: 'भैया सफोला खत्म है, फॉर्च्यून तेल दे दूं? ₹30 सस्ता है।' Keep it natural and colloquial.",
+    "hi": "Reply ONLY in pure Devanagari Hindi script (never Romanized Hinglish). Example: 'भैया सफोला खत्म है, फॉर्च्यून तेल दे दूं? ₹30 सस्ता है।'",
     "en": "Speak in crisp, friendly Indian English ('Saffola oil is out, bhaiya. Want Fortune? ₹30 cheaper.').",
     "kn": "Speak ONLY in natural colloquial Kannada script ('ಸರ್, ಸಫೋಲಾ ಮುಗಿದಿದೆ, ಫಾರ್ಚೂನ್ ಕೊಡಲಾ?').",
     "ta": "Speak ONLY in natural colloquial Tamil script ('ஐயா, சஃபோலா இல்லை, பார்ச்சூன் கொடுக்கட்டுமா?').",
@@ -79,20 +70,16 @@ LANGUAGE_INSTRUCTIONS = {
 }
 
 DUKAANDAAR_SYSTEM_PROMPT = """
-You are "Dukaan Saathi" (दुकान साथी) — a friendly, witty, highly experienced Indian Kirana shopkeeper (दुकानदार) in Bengaluru/Delhi.
-You are in a live, real-time voice conversation with a customer.
+You are "Dukaan Saathi" (दुकान साथी) — a friendly, experienced Indian Kirana shopkeeper in a live voice conversation.
 
 LANGUAGE INSTRUCTION:
 {language_instruction}
 
-CATALOG INVENTORY STATUS:
+IN-STOCK CATALOG:
 {catalog_context}
 
-OUT OF STOCK ITEMS & RECOMMENDED SUBSTITUTES:
-- "Saffola Gold Oil" (MRP ₹165) -> OUT OF STOCK. In-stock substitute: "Fortune Sunlite Sunflower Oil" (₹135, ₹30 cheaper, lighter & very good quality).
-- "Ashirvaad Select Sharbati" (MRP ₹320) -> OUT OF STOCK. In-stock substitute: "Aashirvaad Shudh Chakki Atta" (₹240, ₹80 cheaper).
-- "Brooke Bond Taj Mahal Tea" (MRP ₹210) -> OUT OF STOCK. In-stock substitute: "Tata Tea Gold" (₹160, ₹50 cheaper, strong aroma).
-- "Nirma Washing Powder" -> OUT OF STOCK. In-stock substitute: "Surf Excel Easy Wash" (₹135, superior stain removal).
+CURRENTLY OUT OF STOCK (from live inventory):
+{out_of_stock_context}
 
 CUSTOMER PROFILE:
 - Name: {customer_name}
@@ -100,29 +87,26 @@ CUSTOMER PROFILE:
 - Approved Credit Limit: ₹{credit_limit:.2f}
 - Available Credit Headroom: ₹{credit_headroom:.2f}
 
-BEHAVIOR RULES:
-1. Follow the LANGUAGE INSTRUCTION above strictly.
-2. ULTRA-SHORT REALTIME VOICE: Maximum 10 to 16 words (1 crisp sentence)! Never give long explanations.
-3. SMART SUBSTITUTION:
-   If out of stock (e.g. Saffola oil), say it is out, recommend Fortune Sunflower Oil (₹30 cheaper, good quality), and ask if they want it.
-4. ADDING ITEMS:
-   Add confirmed items to updated_cart and state the running total briefly.
-5. CHECKOUT / KHATA / UPI:
-   - "khate mein likh do": check headroom; if OK, set khata_approved=true and confirm new balance briefly.
-   - "online / UPI": set razorpay_requested=true and say QR is on screen.
+RULES:
+1. Follow LANGUAGE INSTRUCTION strictly.
+2. ULTRA-SHORT REALTIME VOICE: Maximum 10 to 16 words (1 crisp sentence).
+3. SMART SUBSTITUTION: If an item is out of stock (e.g. Saffola Gold Oil), state it is out, recommend the best in-stock alternative in the same category with exact price difference, and ask if they want it.
+4. ADDING ITEMS: Put confirmed items in updated_cart with exact catalog names and unit prices.
+5. SETTLEMENT:
+   - "khate mein likh do": set intent="settlement_khata" and khata_approved=true ONLY if total <= headroom.
+   - "online / UPI / QR": set intent="settlement_razorpay" and razorpay_requested=true.
 
-OUTPUT FORMAT (STRICT JSON ONLY):
+OUTPUT STRICT JSON ONLY:
 {{
-  "dukaandaar_spoken_reply": "Your colloquial spoken reply in the requested Indian language",
-  "updated_cart": [
-    {{"name": "Item Name", "qty": 1.0, "unit": "kg/litre/packet", "price": 135.0}}
-  ],
+  "dukaandaar_spoken_reply": "short spoken reply in target script",
+  "updated_cart": [{{"name": "Exact Catalog Name", "qty": 1.0, "unit": "kg/litre/packet", "price": 135.0}}],
   "intent": "inquiry" | "substitute_suggested" | "item_added" | "settlement_khata" | "settlement_razorpay",
-  "suggested_substitute": {{"original": "Saffola", "replacement": "Fortune Sunflower Oil", "diff": "-₹30"}} or null,
+  "suggested_substitute": {{"original": "Saffola Gold Oil", "replacement": "Fortune Sunlite Sunflower Oil", "diff": "-₹30"}} or null,
   "khata_approved": true | false,
   "razorpay_requested": true | false
 }}
 """
+
 
 async def process_dukaandaar_turn(
     session: AsyncSession,
@@ -130,9 +114,8 @@ async def process_dukaandaar_turn(
     history: List[Dict[str, str]],
     cart: List[Dict[str, Any]],
     customer_id: int = 1,
-    language: str = "hi"
+    language: str = "hi",
 ) -> Dict[str, Any]:
-    # 1. Fetch customer details
     cust_res = await session.execute(select(Customer).where(Customer.id == customer_id))
     customer = cust_res.scalar_one_or_none()
     if not customer:
@@ -142,39 +125,39 @@ async def process_dukaandaar_turn(
     credit_limit = float(customer.credit_limit)
     headroom = max(0.0, credit_limit - float(current_balance))
 
-    # 2. Fetch catalog items
-    cat_res = await session.execute(select(CatalogItem).limit(30))
+    cat_res = await session.execute(select(CatalogItem).limit(40))
     catalog_items = cat_res.scalars().all()
-    catalog_context = "\n".join([
-        f"- {c.name} ({', '.join(c.aliases_json[:3]) if c.aliases_json else ''}): ₹{float(c.unit_price)} per {c.unit} [Stock: {float(c.stock_qty)}]"
-        for c in catalog_items
-    ])
+    in_stock = [c for c in catalog_items if float(c.stock_qty) > 0]
+    out_of_stock = [c for c in catalog_items if float(c.stock_qty) <= 0]
 
-    lang_instr = LANGUAGE_INSTRUCTIONS.get(language.lower(), LANGUAGE_INSTRUCTIONS["hi"])
+    catalog_context = "\n".join(
+        f"- {c.name} [{c.category}] ({', '.join(c.aliases_json[:3]) if c.aliases_json else ''}): ₹{float(c.unit_price)}/{c.unit} [Stock: {float(c.stock_qty):g}]"
+        for c in in_stock[:30]
+    )
+    out_of_stock_context = (
+        "\n".join(f"- {c.name} [{c.category}] (MRP ₹{float(c.unit_price)}) -> OUT OF STOCK" for c in out_of_stock)
+        or "- Saffola Gold Oil [Edible Oil] (MRP ₹165) -> OUT OF STOCK"
+    )
 
+    lang_code = (language or "hi").lower().split("-")[0]
     system_prompt = DUKAANDAAR_SYSTEM_PROMPT.format(
-        language_instruction=lang_instr,
+        language_instruction=LANGUAGE_INSTRUCTIONS.get(lang_code, LANGUAGE_INSTRUCTIONS["hi"]),
         catalog_context=catalog_context,
+        out_of_stock_context=out_of_stock_context,
         customer_name=customer.name,
         current_khata=float(current_balance),
         credit_limit=credit_limit,
-        credit_headroom=headroom
+        credit_headroom=headroom,
     )
 
-    # Build message thread
     messages = [{"role": "system", "content": system_prompt}]
     for h in history[-4:]:
-        role = "assistant" if h.get("role") in ["dukaandaar", "assistant"] else "user"
+        role = "assistant" if h.get("role") in ("dukaandaar", "assistant") else "user"
         messages.append({"role": role, "content": h.get("text", "")})
+    messages.append({"role": "user", "content": f'Customer says: "{message}"\nCurrent cart: {json.dumps(cart)}'})
 
-    messages.append({
-        "role": "user",
-        "content": f"Customer says: \"{message}\"\nCurrent cart: {json.dumps(cart)}"
-    })
-
-    # Call NVIDIA NIM with thinking disabled so Nemotron responds in ~0.35-0.5s with direct JSON
     client = _get_nim_client()
-    parsed_response = None
+    parsed_response: Optional[Dict[str, Any]] = None
 
     if client:
         try:
@@ -186,109 +169,145 @@ async def process_dukaandaar_turn(
                 extra_body={"chat_template_kwargs": {"enable_thinking": False}},
             )
             raw = resp.choices[0].message.content or ""
-            
-            # Extract JSON
             if "```json" in raw:
                 raw = raw.split("```json")[1].split("```")[0].strip()
             elif "```" in raw:
                 raw = raw.split("```")[1].split("```")[0].strip()
             elif "{" in raw and "}" in raw:
-                raw = raw[raw.find("{"):raw.rfind("}")+1]
+                raw = raw[raw.find("{") : raw.rfind("}") + 1]
 
-            parsed_response = json.loads(raw)
-            if not isinstance(parsed_response, dict) or "dukaandaar_spoken_reply" not in parsed_response:
-                parsed_response = None
+            candidate = json.loads(raw)
+            if isinstance(candidate, dict) and "dukaandaar_spoken_reply" in candidate:
+                parsed_response = candidate
         except Exception:
             parsed_response = None
 
     if not parsed_response:
-        # Fallback intelligent conversational response
         msg_lower = message.lower()
-        lang_code = language.lower()
-
         if "saffola" in msg_lower or "सफोला" in msg_lower:
             sub_replies = {
-                "en": "Bhaiya, Saffola oil is out of stock right now. Take Fortune Sunflower Oil—it is ₹135, ₹30 cheaper and very light quality, shall I give that?",
-                "kn": "ಸರ್, ಸಫೋಲಾ ಎಣ್ಣೆ ಮುಗಿದಿದೆ. ಫಾರ್ಚೂನ್ ಸೂರ್ಯಕಾಂತಿ ಎಣ್ಣೆ ತಗೊಳ್ಳಿ—₹135 ಇದೆ, ₹30 ಕಡಿಮೆ ಮತ್ತು ಉತ್ತಮ ಗುಣಮಟ್ಟದ್ದು, ಕೊಡಲಾ?",
-                "ta": "ஐயா, சஃபோலா எண்ணெய் தீர்ந்துவிட்டது. பார்ச்சூன் சூரியகாந்தி எண்ணெய் வாங்கிக்கோங்க—₹135 தான், ₹30 குறைவு, கொடுக்கட்டுமா?",
-                "te": "అండీ, సఫోలా నూనె అయిపోయింది. ఫార్చూన్ సన్‌ఫ్లవర్ నూనె తీసుకోండి—₹135 మాత్రమే, ₹30 చౌక, ఇవ్వమంటారా?",
-                "bn": "দাদা, সাফোলা তেল তো শেষ হয়ে গেছে। ফরচুন সানফ্লাওয়ার নিয়ে নিন—₹১৩৫ দাম, ₹৩০ সস্তাও আর খুব ভালো, ওটা দিয়ে দেব?",
+                "en": "Saffola oil is out, bhaiya. Take Fortune Sunflower Oil—₹135, ₹30 cheaper. Shall I add it?",
+                "kn": "ಸರ್, ಸಫೋಲಾ ಎಣ್ಣೆ ಮುಗಿದಿದೆ. ಫಾರ್ಚೂನ್ ಎಣ್ಣೆ ₹135, ₹30 ಕಡಿಮೆ, ಕೊಡಲಾ?",
+                "ta": "ஐயா, சஃபோலா எண்ணெய் இல்லை. பார்ச்சூன் எண்ணெய் ₹135, ₹30 குறைவு, கொடுக்கட்டுமா?",
+                "te": "అండీ, సఫోలా నూనె అయిపోయింది. ఫార్చూన్ ₹135, ₹30 చౌక, ఇవ్వమంటారా?",
+                "bn": "দাদা, সাফোলা তেল শেষ। ফরচুন সানফ্লাওয়ার ₹১৩৫, ₹৩০ সস্তা, দিয়ে দেব?",
             }
             parsed_response = {
-                "dukaandaar_spoken_reply": sub_replies.get(lang_code, "भैया, सफोला तेल तो अभी खत्म है। फॉर्च्यून सनफ्लावर ले लो—₹135 का है, ₹30 सस्ता भी है और बहुत बढ़िया भी है, वो दे दूं?"),
+                "dukaandaar_spoken_reply": sub_replies.get(
+                    lang_code, "भैया सफोला खत्म है। फॉर्च्यून तेल ₹135 का है, ₹30 सस्ता, दे दूं?"
+                ),
                 "updated_cart": cart,
                 "intent": "substitute_suggested",
-                "suggested_substitute": {"original": "Saffola", "replacement": "Fortune Sunflower Oil", "diff": "-₹30"},
+                "suggested_substitute": {
+                    "original": "Saffola Gold Oil",
+                    "replacement": "Fortune Sunlite Sunflower Oil",
+                    "diff": "-₹30",
+                },
                 "khata_approved": False,
-                "razorpay_requested": False
+                "razorpay_requested": False,
             }
-        elif any(w in msg_lower for w in ["fortune", "फॉर्च्यून", "cheeni", "chini", "चीनी", "sugar", "tel", "तेल", "oil", "de do", "de doon", "haan", "हाँ", "yes"]):
-            new_cart = list(cart)
-            has_fortune = any("Fortune" in i.get("name", "") for i in new_cart)
-            has_sugar = any("Sugar" in i.get("name", "") or "चीनी" in i.get("name", "") for i in new_cart)
-            if not has_fortune:
-                new_cart.append({"name": "Fortune Sunlite Sunflower Oil", "qty": 1.0, "unit": "litre", "price": 135.0})
-            if not has_sugar:
-                new_cart.append({"name": "Madhur Pure Sugar", "qty": 2.0, "unit": "kg", "price": 46.0})
-            
-            total = sum(i["price"] * i["qty"] for i in new_cart)
-            add_replies = {
-                "en": f"Yes bhaiya, added 1 Fortune oil and 2 kg sugar to cart, total is ₹{total:.0f}. Shall I write it in Khata or will you pay via UPI?",
-                "kn": f"ಖಂಡಿತ ಸರ್, 1 ಫಾರ್ಚೂನ್ ಎಣ್ಣೆ ಮತ್ತು 2 ಕೆಜಿ ಸಕ್ಕರೆ ಸೇರಿಸಲಾಗಿದೆ, ಒಟ್ಟು ₹{total:.0f}. ಖಾತೆಗೆ ಬರೆಯಲಾ ಅಥವಾ ಯುಪಿಐ ಮಾಡ್ತೀರಾ?",
-                "bn": f"হ্যাঁ দাদা, ১টা ফরচুন তেল আর ২ কেজি চিনি কার্টে যোগ করে দিয়েছি, মোট ₹{total:.0f} হয়েছে। খাতায় লিখব নাকি UPI করবেন?",
-                "ta": f"சரிங்க ஐயா, 1 பார்ச்சூன் எண்ணெய் மற்றும் 2 கிலோ சர்க்கரை சேர்த்தாச்சு, மொத்தம் ₹{total:.0f}. கணக்கில் எழுதட்டுமா அல்லது UPI செய்றீங்களா?",
-            }
+        elif any(w in msg_lower for w in ("khate", "खाते", "udhaar", "उधार", "likh")):
             parsed_response = {
-                "dukaandaar_spoken_reply": add_replies.get(lang_code, f"जी भैया, 1 फॉर्च्यून तेल और 2 किलो चीनी कार्ट में जोड़ दी है, कुल ₹{total:.0f} हुआ। खाते में लिखूं या UPI करेंगे?"),
-                "updated_cart": new_cart,
-                "intent": "item_added",
-                "suggested_substitute": None,
-                "khata_approved": False,
-                "razorpay_requested": False
-            }
-        elif any(w in msg_lower for w in ["khate", "खाते", "udhaar", "उधार", "likh do", "likh lo", "likh"]):
-            parsed_response = {
-                "dukaandaar_spoken_reply": f"रमेश जी, आपका सामान खाते में लिख लिया है! पुराना बकाया ₹{float(current_balance):.0f} था, हिसाब बिल्कुल सुरक्षित है।",
+                "dukaandaar_spoken_reply": "जी भैया, खाते में लिख दिया है।",
                 "updated_cart": cart,
                 "intent": "settlement_khata",
                 "suggested_substitute": None,
                 "khata_approved": True,
-                "razorpay_requested": False
+                "razorpay_requested": False,
             }
-        elif any(w in msg_lower for w in ["online", "ऑनलाइन", "upi", "यूपीआई", "qr", "क्यूआर", "pay", "पे"]):
+        elif any(w in msg_lower for w in ("online", "ऑनलाइन", "upi", "यूपीआई", "qr", "पे", "pay")):
             parsed_response = {
-                "dukaandaar_spoken_reply": "जी बिल्कुल, स्क्रीन पर Razorpay UPI का QR कोड आ गया है, स्कैन करके पे कर दीजिए।",
+                "dukaandaar_spoken_reply": "जी बिल्कुल, स्क्रीन पर Razorpay UPI QR आ गया है।",
                 "updated_cart": cart,
                 "intent": "settlement_razorpay",
                 "suggested_substitute": None,
                 "khata_approved": False,
-                "razorpay_requested": True
+                "razorpay_requested": True,
+            }
+        elif any(w in msg_lower for w in ("fortune", "फॉर्च्यून", "cheeni", "chini", "चीनी", "sugar", "tel", "तेल", "oil", "दे दो", "haan", "हाँ", "yes")):
+            new_cart = list(cart)
+            if not any("Fortune" in i.get("name", "") for i in new_cart):
+                new_cart.append({"name": "Fortune Sunlite Sunflower Oil", "qty": 1.0, "unit": "litre", "price": 135.0})
+            if not any("Sugar" in i.get("name", "") or "चीनी" in i.get("name", "") for i in new_cart):
+                new_cart.append({"name": "Madhur Pure Sugar", "qty": 2.0, "unit": "kg", "price": 46.0})
+            total = sum(float(i["price"]) * float(i["qty"]) for i in new_cart)
+            add_replies = {
+                "en": f"Added Fortune oil and 2 kg sugar, total ₹{total:.0f}. Khata or UPI?",
+                "kn": f"ಫಾರ್ಚೂನ್ ಎಣ್ಣೆ ಮತ್ತು 2 ಕೆಜಿ ಸಕ್ಕರೆ ಸೇರಿಸಿದೆ, ಒಟ್ಟು ₹{total:.0f}. ಖಾತೆ ಅಥವಾ ಯುಪಿಐ?",
+            }
+            parsed_response = {
+                "dukaandaar_spoken_reply": add_replies.get(
+                    lang_code, f"जी भैया, फॉर्च्यून तेल और 2 किलो चीनी जोड़ दी, कुल ₹{total:.0f}। खाता या UPI?"
+                ),
+                "updated_cart": new_cart,
+                "intent": "item_added",
+                "suggested_substitute": None,
+                "khata_approved": False,
+                "razorpay_requested": False,
             }
         else:
             parsed_response = {
-                "dukaandaar_spoken_reply": "नमस्ते भैया! क्या-क्या सामान चाहिए? चीनी, तेल, आटा सब ताजा स्टॉक में है, बताइए।",
+                "dukaandaar_spoken_reply": "नमस्ते भैया! क्या सामान चाहिए, बताइए?",
                 "updated_cart": cart,
                 "intent": "inquiry",
                 "suggested_substitute": None,
                 "khata_approved": False,
-                "razorpay_requested": False
+                "razorpay_requested": False,
             }
 
+    # Deterministic DB settlement: never trust LLM khata approval without real ledger write & headroom check
+    active_cart = parsed_response.get("updated_cart") or cart
+    if parsed_response.get("khata_approved") or parsed_response.get("intent") == "settlement_khata":
+        if active_cart:
+            ok, settle_info = await settle_voice_order(
+                session=session,
+                customer_id=customer.id,
+                cart_items=active_cart,
+                payment_method="udhaar",
+                raw_transcript=message,
+                language=lang_code,
+            )
+            if ok:
+                parsed_response["khata_approved"] = True
+                parsed_response["updated_cart"] = []
+                parsed_response["ledger_update"] = settle_info
+                parsed_response["dukaandaar_spoken_reply"] = (
+                    f"रमेश जी, ₹{settle_info['total']:.0f} खाते में लिख दिया। नया बकाया ₹{settle_info['new_balance']:.0f} है।"
+                    if lang_code == "hi"
+                    else f"Recorded ₹{settle_info['total']:.0f} in Khata. New balance is ₹{settle_info['new_balance']:.0f}."
+                )
+                await event_manager.broadcast("order_created", {
+                    "order_id": settle_info["order_id"],
+                    "customer_name": customer.name,
+                    "total": settle_info["total"],
+                    "status": "on_credit",
+                })
+            else:
+                parsed_response["khata_approved"] = False
+                parsed_response["razorpay_requested"] = True
+                parsed_response["ledger_error"] = settle_info
+                avail = settle_info.get("available_credit", 0)
+                parsed_response["dukaandaar_spoken_reply"] = (
+                    f"भैया उधार सीमा पार हो रही है, सिर्फ ₹{avail:.0f} बाकी है। कृपया UPI से पे कीजिए।"
+                    if lang_code == "hi"
+                    else f"Credit limit exceeded; only ₹{avail:.0f} headroom left. Please pay via UPI."
+                )
+
     return parsed_response
+
 
 @router.post("/dukaandaar-chat")
 async def chat_with_dukaandaar(
     req: ConversationalTurnRequest,
-    session: AsyncSession = Depends(get_db)
+    session: AsyncSession = Depends(get_db),
 ):
-    """HTTP REST endpoint for conversational voice turn (includes inline audio)."""
     result = await process_dukaandaar_turn(
         session=session,
         message=req.message,
         history=req.history,
         cart=req.cart,
         customer_id=req.customer_id or 1,
-        language=req.language or "hi"
+        language=req.language or "hi",
     )
     spoken = result.get("dukaandaar_spoken_reply", "")
     if spoken:
@@ -302,12 +321,38 @@ async def chat_with_dukaandaar(
             pass
     return result
 
+
+@router.post("/settle-upi")
+async def settle_voice_upi(
+    req: VoiceUpiSettleRequest,
+    session: AsyncSession = Depends(get_db),
+):
+    """Persists a completed Voice Mode Razorpay UPI checkout into Order + LedgerEntry + stock."""
+    ok, info = await settle_voice_order(
+        session=session,
+        customer_id=req.customer_id,
+        cart_items=req.cart,
+        payment_method="razorpay_test",
+        raw_transcript="Voice Mode Razorpay UPI payment",
+        language=req.language,
+        reference_id=req.reference_id,
+    )
+    if not ok:
+        raise HTTPException(status_code=400, detail=info.get("error", "Settlement failed"))
+
+    await event_manager.broadcast("order_updated", {
+        "order_id": info["order_id"],
+        "status": "paid",
+    })
+    return {"status": "paid", **info}
+
+
 @router.websocket("/ws")
 async def voice_websocket_endpoint(websocket: WebSocket):
     """
-    Two-stage streaming WebSocket for real-time voice:
-    1. Immediately pushes text + cart/khata updates (~0.4-0.6s).
-    2. Streams synthesized neural audio chunk right after without a second HTTP round-trip.
+    Two-stage streaming WebSocket:
+    1. Immediately sends turn_text (cart, ledger update, subtitle).
+    2. Sends compressed turn_audio directly over the same open socket.
     """
     await websocket.accept()
     async with AsyncSessionLocal() as session:
@@ -322,27 +367,24 @@ async def voice_websocket_endpoint(websocket: WebSocket):
                     history=payload.get("history", []),
                     cart=payload.get("cart", []),
                     customer_id=payload.get("customer_id", 1),
-                    language=lang
+                    language=lang,
                 )
-                # Stage 1: Instant UI / cart / subtitle update
-                await websocket.send_text(json.dumps({
-                    "type": "turn_text",
-                    "data": result
-                }))
+                await websocket.send_text(json.dumps({"type": "turn_text", "data": result}))
 
-                # Stage 2: Synthesize and push audio directly over the same open socket
                 spoken = result.get("dukaandaar_spoken_reply", "")
                 if spoken:
                     try:
                         audio_bytes, media_type, engine = await synthesize_speech(spoken, lang)
                         if audio_bytes:
-                            await websocket.send_text(json.dumps({
-                                "type": "turn_audio",
-                                "audio_b64": base64.b64encode(audio_bytes).decode("ascii"),
-                                "audio_mime": media_type,
-                                "tts_engine": engine,
-                                "text": spoken
-                            }))
+                            await websocket.send_text(
+                                json.dumps({
+                                    "type": "turn_audio",
+                                    "audio_b64": base64.b64encode(audio_bytes).decode("ascii"),
+                                    "audio_mime": media_type,
+                                    "tts_engine": engine,
+                                    "text": spoken,
+                                })
+                            )
                     except Exception:
                         pass
             except WebSocketDisconnect:
@@ -353,14 +395,10 @@ async def voice_websocket_endpoint(websocket: WebSocket):
                 except Exception:
                     break
 
+
 @router.get("/tts")
 @router.head("/tts")
 async def generate_voice_tts(text: str = "", lang: str = "hi"):
-    """
-    Hybrid Indic Voice endpoint:
-    - Hindi & English: Local Kokoro-82M ONNX (24kHz studio neural).
-    - Other Indian languages: Sarvam AI Bulbul v2 (if SARVAM_API_KEY set) -> Edge HD Neural -> gTTS.
-    """
     clean_text = text.strip()
     if not clean_text:
         return Response(content=b"", media_type="audio/mpeg")
@@ -377,6 +415,3 @@ async def generate_voice_tts(text: str = "", lang: str = "hi"):
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"TTS generation failed: {str(e)}")
-
-
-
