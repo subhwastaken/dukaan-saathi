@@ -58,8 +58,8 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
   let p = (uv - vec2<f32>(0.5, 0.5)) * 2.0;
   let dist = length(p);
 
-  // Keep outer sphere shape strictly constant; channel all voice energy into internal clouds
-  let audioBoost = clamp(ubo.micLevel * 1.15 + ubo.avgMag.x * 0.85, 0.0, 1.0);
+  // Keep outer sphere shape strictly constant; gentle, silky cloud reactivity inside
+  let audioBoost = clamp(ubo.micLevel * 0.42 + ubo.avgMag.x * 0.28, 0.0, 0.72);
   let radius = 0.88;
 
   // Crisp anti-aliased fixed circle mask
@@ -68,18 +68,18 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
     return vec4<f32>(0.0, 0.0, 0.0, 0.0);
   }
 
-  // Domain-warped watercolor cloud flow inside the fixed sphere (audio-reactive)
-  let speed = 0.32 + ubo.stateListen * 0.55 + ubo.stateSpeak * 1.05 + ubo.stateThink * 0.55;
-  let t = ubo.time * speed + ubo.cumulativeAudio.x * 0.42;
+  // Smooth domain-warped watercolor cloud flow inside the fixed sphere
+  let speed = 0.26 + ubo.stateListen * 0.20 + ubo.stateSpeak * 0.34 + ubo.stateThink * 0.22;
+  let t = ubo.time * speed + ubo.cumulativeAudio.x * 0.12;
 
   let q = vec2<f32>(
-    fbm(p * 1.65 + vec2<f32>(t * 0.48, -t * 0.34)),
-    fbm(p * 1.65 + vec2<f32>(-t * 0.40 + 5.2, t * 0.44 + 1.3))
+    fbm(p * 1.6 + vec2<f32>(t * 0.38, -t * 0.28)),
+    fbm(p * 1.6 + vec2<f32>(-t * 0.32 + 5.2, t * 0.36 + 1.3))
   );
 
-  let warpAmt = 0.72 + ubo.watercolorStrength * 0.65 + audioBoost * 1.85;
-  let cloud = fbm(p * 1.9 + q * warpAmt + vec2<f32>(0.0, -t * 0.60));
-  let plume = fbm(p * 2.7 - q * (0.55 + audioBoost * 0.65) + vec2<f32>(t * 0.25, -t * 0.78));
+  let warpAmt = 0.68 + ubo.watercolorStrength * 0.45 + audioBoost * 0.38;
+  let cloud = fbm(p * 1.85 + q * warpAmt + vec2<f32>(0.0, -t * 0.46));
+  let plume = fbm(p * 2.45 - q * (0.46 + audioBoost * 0.16) + vec2<f32>(t * 0.18, -t * 0.54));
 
   // Vertical sky gradient: bright luminous white/sky clouds at top, rich cobalt blue at bottom
   let topFactor = clamp(1.0 - uv.y * 1.18, 0.0, 1.0);
@@ -94,7 +94,7 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
   col = mix(col, vec3<f32>(0.97, 0.99, 1.0), whiteHighlight * 0.92);
 
   // Subtle audio-reactive inner brightening when speaking or listening
-  let energy = (ubo.stateSpeak * 0.18 + ubo.stateListen * 0.10) * (0.4 + audioBoost * 1.4);
+  let energy = (ubo.stateSpeak * 0.12 + ubo.stateListen * 0.08) * (0.35 + audioBoost * 0.75);
   col = clamp(col + ubo.bloopColorHigh.rgb * energy * (1.0 - dist * 0.6), vec3<f32>(0.0), vec3<f32>(1.0));
 
   // Soft spherical depth shading near lower rim

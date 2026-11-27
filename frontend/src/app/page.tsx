@@ -671,11 +671,10 @@ export default function DukaanSaathiVoicePage() {
             <div className="flex items-center gap-1.5 text-[#13121E]">
               <UserCircleCheck
                 weight="duotone"
-                className={`w-4 h-4 shrink-0 ${
-                  customer && customerConfirmed
-                    ? "text-emerald-600"
-                    : "text-[#4F46E5]"
-                }`}
+                className={`w-4 h-4 shrink-0 ${customer && customerConfirmed
+                  ? "text-emerald-600"
+                  : "text-[#4F46E5]"
+                  }`}
               />
               <select
                 value={customer ? String(customer.id) : ""}
@@ -987,12 +986,13 @@ export default function DukaanSaathiVoicePage() {
             {userTranscript && (
               <div
                 key={`u-${userTranscript}`}
-                className="msg-enter glass-sheen px-4 py-3 bg-white/85 border border-slate-200/80 rounded-2xl text-xs flex items-start gap-2.5 shadow-xs"
+                className="msg-enter glass-sheen px-4 py-3 bg-white/85 border border-white/95 ring-1 ring-slate-200/70 rounded-[20px] shadow-[0_8px_24px_-12px_rgba(30,32,51,0.08)] space-y-1"
               >
-                <span className="font-bold text-[#4F46E5] uppercase tracking-wider text-[10px] shrink-0 pt-0.5 px-2 py-0.5 rounded-full bg-indigo-50">
-                  YOU
-                </span>
-                <p className="text-[#13121E] leading-relaxed font-medium">
+                <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  <UserCircleCheck weight="duotone" className="w-3.5 h-3.5 text-[#4F46E5]" />
+                  <span>You</span>
+                </div>
+                <p className="text-[13px] text-[#13121E] leading-relaxed font-medium">
                   {userTranscript}
                 </p>
               </div>
@@ -1000,12 +1000,13 @@ export default function DukaanSaathiVoicePage() {
 
             <div
               key={`a-${dukaandaarReply}`}
-              className="msg-enter glass-sheen px-4 py-3.5 bg-gradient-to-r from-white/95 via-indigo-50/55 to-sky-50/75 border border-indigo-200/75 rounded-2xl text-xs flex items-start gap-3 shadow-sm"
+              className="msg-enter glass-sheen px-4 py-3.5 bg-white/90 border border-white/95 ring-1 ring-indigo-200/70 rounded-[22px] shadow-[0_12px_30px_-14px_rgba(79,70,229,0.16)] space-y-1.5"
             >
-              <span className="font-bold text-white uppercase tracking-wider text-[10px] shrink-0 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-[#2563EB] to-[#4F46E5]">
-                DUKAANDAAR
-              </span>
-              <p className="text-[#13121E] font-medium leading-relaxed">
+              <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[#4F46E5]">
+                <Sparkle weight="duotone" className="w-3.5 h-3.5 text-[#2563EB]" />
+                <span>Dukaan Saathi</span>
+              </div>
+              <p className="text-[13px] text-[#13121E] font-medium leading-relaxed">
                 {dukaandaarReply}
               </p>
             </div>
