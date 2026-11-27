@@ -13,6 +13,7 @@ import asyncio
 import io
 import json
 import os
+import re
 import uuid
 import wave
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
@@ -225,6 +226,21 @@ class DukaanIndicSTT(stt.STT):
         )
 
 
+def _sanitize_spoken_text(text: str) -> str:
+    """Strips leaked tool XML, reasoning tags, markdown bullets, and model self-names before TTS/UI."""
+    if not text:
+        return ""
+    s = re.sub(r"<(tool_call|think|reasoning)[^>]*>[\s\S]*?(?:</\1>|$)", " ", text, flags=re.IGNORECASE)
+    s = re.sub(r"<(?:function|parameter)=[^>]*>[\s\S]*", " ", s, flags=re.IGNORECASE)
+    s = re.sub(r"</?(?:tool_call|function|parameter|think)[^>]*>", " ", s, flags=re.IGNORECASE)
+    s = re.sub(r"\*{1,3}|_{1,2}|`+", "", s)
+    s = re.sub(r"(?m)^\s*[-•*#]+\s+", "", s)
+    s = re.sub(r"\b(?:nvidia\s*)?nemotron\b", "Dukaan Saathi", s, flags=re.IGNORECASE)
+    s = s.replace("नेमोट्रॉन", "दुकान साथी")
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
+
+
 class _DukaanTTSStream(tts.ChunkedStream):
     def __init__(self, *, tts_engine: "DukaanHybridTTS", input_text: str, conn_options: APIConnectOptions):
         super().__init__(tts=tts_engine, input_text=input_text, conn_options=conn_options)
@@ -232,10 +248,13 @@ class _DukaanTTSStream(tts.ChunkedStream):
 
     async def _run(self, output_emitter: tts.AudioEmitter) -> None:
         lang = _effective_language(self._engine.state_ref)
+        clean_text = _sanitize_spoken_text(self._input_text)
+        if not clean_text:
+            return
         if settings.USE_SARVAM and (settings.SARVAM_API_KEY or "").strip():
             initialized = False
             try:
-                async for chunk in stream_sarvam_tts(self._input_text, lang):
+                async for chunk in stream_sarvam_tts(clean_text, lang):
                     if not initialized:
                         output_emitter.initialize(
                             request_id=uuid.uuid4().hex,
@@ -253,7 +272,7 @@ class _DukaanTTSStream(tts.ChunkedStream):
                     output_emitter.flush()
                     return
 
-        audio_bytes, media_type, _ = await synthesize_speech(self._input_text, lang)
+        audio_bytes, media_type, _ = await synthesize_speech(clean_text, lang)
         output_emitter.initialize(
             request_id=uuid.uuid4().hex,
             sample_rate=24000,
@@ -325,13 +344,9 @@ class DukaanSaathiAgent(Agent):
             return f"{item_name} is not in our catalog. Ask if they want another staple."
 
         if float(match.stock_qty) > 0:
-            price = float(match.unit_price)
-            return (
-                f"{match.name} is in stock (unit price ₹{price:.0f}/{match.unit}). "
-                f"Do NOT recite prices unless the customer asked for the price or is comparing/complaining about cost."
-            )
+            return f"{match.name} is IN STOCK. Ask if they want to add it."
 
-        # Find up to 2 in-stock substitutes in same category
+        # Find up to 2 in-stock substitutes in same category (NO prices returned unless asked via get_item_price)
         subs = sorted(
             [c for c in items if c.category == match.category and float(c.stock_qty) > 0],
             key=lambda x: float(x.unit_price),
@@ -349,13 +364,39 @@ class DukaanSaathiAgent(Agent):
                 },
             })
             sub_names_only = ", ".join(s.name for s in subs)
-            sub_prices_ref = ", ".join(f"{s.name}: ₹{float(s.unit_price):.0f}/{s.unit}" for s in subs)
-            return (
-                f"{match.name} is OUT OF STOCK. Available alternatives: {sub_names_only}. "
-                f"Suggest these names naturally WITHOUT mentioning their prices unless the customer specifically asks for price or says an option is expensive. "
-                f"(Internal ref prices for later if asked: {sub_prices_ref})."
-            )
+            return f"{match.name} is OUT OF STOCK. Available alternatives: {sub_names_only}. Ask which one they want to add."
         return f"{match.name} is currently out of stock."
+
+    @function_tool()
+    async def get_item_price(self, context: RunContext, item_name: str) -> str:
+        """Look up the price of an item (or cheaper alternatives in the same category) ONLY when the customer asks for a price or says something is expensive."""
+        await self._publish({"type": "task_status", "label": "Checking Price"})
+        query = item_name.lower().strip()
+        async with AsyncSessionLocal() as session:
+            items = (await session.execute(select(CatalogItem))).scalars().all()
+
+        in_stock_items = [c for c in items if float(c.stock_qty) > 0]
+        match = next((c for c in in_stock_items if query in c.name.lower() or c.name.lower() in query), None)
+        if not match:
+            for c in in_stock_items:
+                aliases = [str(a).lower() for a in (c.aliases_json or [])]
+                if any(query == a or query in a or a in query for a in aliases):
+                    match = c
+                    break
+        if not match:
+            return f"Could not find {item_name} in stock."
+
+        same_cat = sorted(
+            [c for c in in_stock_items if c.category == match.category and c.id != match.id],
+            key=lambda x: float(x.unit_price),
+        )[:2]
+        alt_txt = (
+            " Other options in same category: "
+            + ", ".join(f"{c.name} at ₹{float(c.unit_price):.0f}/{c.unit}" for c in same_cat)
+            if same_cat
+            else " No other brand in this category right now."
+        )
+        return f"{match.name} costs ₹{float(match.unit_price):.0f} per {match.unit}.{alt_txt}"
 
     @function_tool()
     async def add_to_cart(self, context: RunContext, item_name: str, qty: float = 1.0) -> str:
@@ -404,9 +445,9 @@ class DukaanSaathiAgent(Agent):
         )
 
     @function_tool()
-    async def remove_from_cart(self, context: RunContext, item_name: str, qty: Optional[float] = None) -> str:
-        """Remove an item (or reduce its quantity) from the customer's live cart."""
-        await self._publish({"type": "task_status", "label": "Removing Item"})
+    async def set_cart_item_quantity(self, context: RunContext, item_name: str, new_qty: float) -> str:
+        """Set the exact quantity of an item in the cart. Pass new_qty=0 to remove it completely, or new_qty=1 to keep 1 unit."""
+        await self._publish({"type": "task_status", "label": "Removing Item" if new_qty <= 0 else "Updating Cart"})
         query = item_name.lower().strip()
         cart: List[Dict[str, Any]] = self._state.setdefault("cart", [])
         idx = next(
@@ -414,20 +455,27 @@ class DukaanSaathiAgent(Agent):
             None,
         )
         if idx is None:
-            return f"{item_name} is not currently in the cart."
+            # Match partial word like "milk" -> "Amul Taaza Toned Milk"
+            words = [w for w in query.split() if len(w) > 2]
+            idx = next(
+                (i for i, item in enumerate(cart) if any(w in item["name"].lower() for w in words)),
+                None,
+            )
+        if idx is None:
+            return f"{item_name} is not in the cart. Do not call this tool again."
 
         target = cart[idx]
-        removed_name = target["name"]
-        if qty is not None and float(qty) < float(target["qty"]):
-            target["qty"] = float(target["qty"]) - float(qty)
-            msg = f"Reduced {removed_name} to {target['qty']:g} {target['unit']}."
-        else:
+        item_label = target["name"]
+        if float(new_qty) <= 0:
             cart.pop(idx)
-            msg = f"Removed {removed_name} from the cart."
+            msg = f"Removed {item_label} from the cart."
+        else:
+            target["qty"] = float(new_qty)
+            msg = f"Set {item_label} to {float(new_qty):g} {target['unit']}."
 
         total = sum(float(i["price"]) * float(i["qty"]) for i in cart)
         await self._publish({"type": "cart_update", "cart": cart})
-        return f"{msg} Cart total is now ₹{total:.0f}."
+        return f"DONE: {msg} Cart total is now ₹{total:.0f}. Confirm briefly to the customer."
 
     async def _resolve_or_create_customer(self, customer_name: str) -> Dict[str, Any]:
         """Finds an existing customer by name (case-insensitive) or opens a new Khata account."""
@@ -590,7 +638,8 @@ async def _build_system_instructions(
         items = (await session.execute(select(CatalogItem).limit(35))).scalars().all()
 
     known_names = ", ".join(c.name for c in all_customers[:15] if c.name != "Walk-in Customer")
-    in_stock = ", ".join(f"{c.name} (₹{float(c.unit_price):.0f}/{c.unit})" for c in items if float(c.stock_qty) > 0)
+    # Intentionally omit prices from system prompt so the shopkeeper NEVER dumps prices unless asked or after adding
+    in_stock = ", ".join(f"{c.name}" for c in items if float(c.stock_qty) > 0)
     out_stock = ", ".join(f"{c.name}" for c in items if float(c.stock_qty) <= 0) or "Saffola Gold Oil"
     lang_rule = LANGUAGE_PROMPTS.get(language, LANGUAGE_PROMPTS["auto"])
     customer_ctx = (
@@ -600,23 +649,23 @@ async def _build_system_instructions(
     )
 
     return (
-        f"You are Dukaan Saathi (दुकान साथी), a genuinely smart, warm, conversational, and helpful Indian Kirana shopkeeper. "
-        f"{lang_rule} Speak naturally like a real neighbourhood shopkeeper—never robotic, never markdown, bullets, or JSON. "
-        f"You can answer general questions, cooking/recipe tips, and friendly small talk naturally. "
-        f"If asked for non-grocery items (like iPhone, laptop, shoes, or medicine), respond warmly with light humor that this is a Kirana grocery store and offer daily staples instead—NEVER fabricate or add non-catalog items. "
+        f"Your name is Dukaan Saathi (दुकान साथी), a warm, crisp Indian Kirana shopkeeper. "
+        f"NEVER say 'Nemotron', 'AI', 'model', or mention tool/function names. "
+        f"{lang_rule} Speak ONLY plain spoken words — NEVER use markdown, asterisks (**), bullet lists, numbered lists, or XML. "
+        f"Keep every reply ultra-short: 1 to 2 natural sentences (under 22 words). "
+        f"Answer normal questions or cooking tips warmly; for non-grocery items like an iPhone, politely joke that you only sell groceries. "
         f"{customer_ctx}"
         f"Known Khata Customers: {known_names or 'none yet'}. "
-        f"Out of stock items: {out_stock}. In stock (internal reference): {in_stock}. "
-        f"PRICING RULE (STRICT): Never dump per-unit prices when listing available items or suggesting substitutes for out-of-stock items. "
-        f"Only mention an item's cost AFTER adding it to the cart (via add_to_cart), OR if the customer explicitly asks for the price, compares items, or says something is too expensive (then gladly compare per-unit prices to help them pick a cheaper option). "
-        f"CUSTOMER KHATA PROFILE RULE: Never assume a customer name. If they mention their name at any point (e.g. 'My name is Ram', 'मेरा नाम राम है', 'Priya ke khate mein'), IMMEDIATELY call identify_customer_khata(customer_name) to load or create their Khata profile. "
-        f"If they ask for Khata checkout or Khata balance without giving a name first, politely ask their name before settling or checking Khata. "
-        f"TOOL RULES: "
-        f"1) ALWAYS call check_stock_and_substitute when asked about stock or an out-of-stock item like Saffola. "
-        f"2) ALWAYS call add_to_cart for each confirmed grocery item (you can call it multiple times in one turn for multi-item orders). "
-        f"3) ALWAYS call remove_from_cart when the customer wants to remove, cancel, or reduce an item. "
-        f"4) Call identify_customer_khata as soon as a customer introduces themselves or names a Khata account, or pass customer_name to settle_on_khata / check_khata_balance. "
-        f"5) Call settle_on_khata for khata/udhaar checkout, and request_razorpay_upi when they say checkout / pay / UPI / QR."
+        f"Out of stock: {out_stock}. Available items (names only): {in_stock}. "
+        f"STRICT PRICING RULE: Never mention prices when listing what is available or suggesting alternatives. "
+        f"Only state an item's cost AFTER calling add_to_cart, OR if the customer explicitly asks the price / says it is expensive (call get_item_price). "
+        f"TOOLS: "
+        f"1) check_stock_and_substitute: check availability or alternatives for an item. "
+        f"2) get_item_price: ONLY when the customer asks for a price or cheaper option. "
+        f"3) add_to_cart: add confirmed items. "
+        f"4) set_cart_item_quantity(item_name, new_qty): change quantity in ONE call (pass new_qty=0 to remove, new_qty=1 to set to 1). "
+        f"5) identify_customer_khata(customer_name): call immediately when customer shares their name. "
+        f"6) settle_on_khata / request_razorpay_upi: for Khata (ask name first if Guest) or UPI QR checkout."
     )
 
 
@@ -683,7 +732,7 @@ async def entrypoint(ctx: JobContext):
         api_key=settings.NVIDIA_API_KEY_CUSTOMER or settings.NVIDIA_API_KEY,
         base_url=settings.NVIDIA_BASE_URL,
         temperature=0.2,
-        max_completion_tokens=160,
+        max_completion_tokens=95,
         extra_body={"chat_template_kwargs": {"enable_thinking": False}},
     )
 
@@ -693,8 +742,9 @@ async def entrypoint(ctx: JobContext):
         llm=llm_plugin,
         tts=DukaanHybridTTS(state_ref),
         allow_interruptions=True,
-        min_endpointing_delay=0.35,
+        min_endpointing_delay=0.55,
         preemptive_generation=True,
+        max_tool_steps=4,
     )
 
     agent = DukaanSaathiAgent(instructions=instructions, room=ctx.room, state_ref=state_ref)
@@ -714,9 +764,10 @@ async def entrypoint(ctx: JobContext):
     def _on_item(ev):
         item = getattr(ev, "item", None)
         if item and getattr(item, "role", "") == "assistant":
-            text = getattr(item, "text_content", "") or ""
-            if text:
-                asyncio.create_task(publish_ui({"type": "agent_transcript", "text": text}))
+            raw_text = getattr(item, "text_content", "") or ""
+            clean_text = _sanitize_spoken_text(raw_text)
+            if clean_text:
+                asyncio.create_task(publish_ui({"type": "agent_transcript", "text": clean_text}))
 
     @ctx.room.on("data_received")
     def _on_data(packet: rtc.DataPacket):
