@@ -21,6 +21,7 @@ from backend.db.session import get_db, AsyncSessionLocal
 from backend.db.models import CatalogItem, Customer
 from backend.db.ledger import calculate_customer_balance, settle_voice_order
 from backend.api.routes_events import event_manager
+from backend.payments.razorpay_client import create_live_razorpay_qr, fetch_razorpay_link_status
 from backend.voice.tts_engine import synthesize_speech
 
 router = APIRouter(prefix="/api/voice", tags=["Conversational Voice Mode"])
@@ -61,6 +62,12 @@ class LiveKitTokenRequest(BaseModel):
     customer_id: int = 1
     language: str = "hi"
     cart: List[Dict[str, Any]] = []
+
+
+class RazorpayLinkRequest(BaseModel):
+    customer_id: int = 1
+    amount: float
+    description: Optional[str] = "Dukaan Saathi Kirana Checkout"
 
 
 LANGUAGE_INSTRUCTIONS = {
@@ -351,6 +358,29 @@ async def settle_voice_upi(
         "status": "paid",
     })
     return {"status": "paid", **info}
+
+
+@router.post("/razorpay-link")
+async def create_voice_razorpay_link(
+    req: RazorpayLinkRequest,
+    session: AsyncSession = Depends(get_db),
+):
+    """Creates a real Razorpay Test Mode Payment Link + scannable QR PNG for instant phone UPI checkout."""
+    cust = (await session.execute(select(Customer).where(Customer.id == req.customer_id))).scalar_one_or_none()
+    name = cust.name if cust else "Kirana Customer"
+    phone = (cust.phone if cust and cust.phone else "+919876543210")
+    return await create_live_razorpay_qr(
+        amount_inr=req.amount,
+        customer_name=name,
+        customer_phone=phone,
+        description=req.description or f"Dukaan Saathi ({name})",
+    )
+
+
+@router.get("/razorpay-link/{link_id}/status")
+async def check_voice_razorpay_link_status(link_id: str):
+    """Polls live Razorpay Payment Link status so scanning & paying on phone auto-completes checkout."""
+    return await fetch_razorpay_link_status(link_id)
 
 
 @router.post("/livekit-token")

@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     NVIDIA_MODEL: str = "nvidia/nemotron-3.5-lightning-30b-a3b"
 
     # Voice STT & TTS: Local Faster-Whisper + Local Kokoro-82M + Sarvam AI (Saarika STT & Bulbul TTS)
+    USE_SARVAM: bool = Field(default=True)
     SARVAM_API_KEY: str = Field(default="")
     KOKORO_MODEL_DIR: str = Field(default="models/kokoro")
     WHISPER_MODEL_DIR: str = Field(default="models/whisper")

@@ -48,6 +48,22 @@ interface MessageTurn {
   text: string;
 }
 
+interface CustomerProfile {
+  id: number;
+  name: string;
+  creditLimit: number;
+  currentKhata: number;
+}
+
+interface RazorpayLinkInfo {
+  link_id: string;
+  short_url: string;
+  qr_data_url: string;
+  amount: number;
+  status: string;
+  live: boolean;
+}
+
 const BACKEND_URL =
   process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:8000";
 
@@ -117,14 +133,20 @@ export default function DukaanSaathiVoicePage() {
   const [cart, setCart] = useState<CartItem[]>([
     { name: "Tata Salt Iodized", qty: 1, unit: "packet", price: 28 },
   ]);
-  const [customer, setCustomer] = useState({
-    name: "रमेश कुमार (Ramesh Kumar)",
+  const [customersList, setCustomersList] = useState<CustomerProfile[]>([]);
+  const [customer, setCustomer] = useState<CustomerProfile>({
+    id: 1,
+    name: "Ramesh Kumar",
     creditLimit: 2000,
     currentKhata: 340,
   });
 
   const [isMuted, setIsMuted] = useState(false);
   const [isRazorpayOpen, setIsRazorpayOpen] = useState(false);
+  const [razorpayLink, setRazorpayLink] = useState<RazorpayLinkInfo | null>(
+    null
+  );
+  const [razorpayLoading, setRazorpayLoading] = useState(false);
   const [khataNotification, setKhataNotification] = useState<string | null>(
     null
   );
@@ -136,22 +158,35 @@ export default function DukaanSaathiVoicePage() {
   cartRef.current = cart;
   const langRef = useRef(selectedLanguage);
   langRef.current = selectedLanguage;
+  const customerRef = useRef<CustomerProfile>(customer);
+  customerRef.current = customer;
+  const settlingUpiRef = useRef(false);
 
-  // Hydrate real customer Khata balance from DB on mount
-  useEffect(() => {
-    fetch(`${BACKEND_URL}/api/customers/1/ledger`)
+  const refreshCustomers = () => {
+    fetch(`${BACKEND_URL}/api/customers`)
       .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (data?.customer) {
-          setCustomer({
-            name: `${data.customer.name}`,
-            creditLimit: Number(data.customer.credit_limit) || 2000,
-            currentKhata: Number(data.customer.outstanding_balance) || 0,
-          });
+      .then((list) => {
+        if (Array.isArray(list) && list.length > 0) {
+          const mapped: CustomerProfile[] = list.map(
+            (c: Record<string, unknown>) => ({
+              id: Number(c.id),
+              name: String(c.name || "Customer"),
+              creditLimit: Number(c.credit_limit) || 2000,
+              currentKhata: Number(c.current_balance) || 0,
+            })
+          );
+          setCustomersList(mapped);
+          const active =
+            mapped.find((c) => c.id === customerRef.current.id) || mapped[0];
+          if (active) setCustomer(active);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
+  };
 
+  // Hydrate all customer Khata accounts from DB on mount
+  useEffect(() => {
+    refreshCustomers();
     return () => {
       if (roomRef.current) {
         roomRef.current.disconnect();
@@ -159,6 +194,101 @@ export default function DukaanSaathiVoicePage() {
       }
     };
   }, []);
+
+  const openRazorpayCheckout = async (preloaded?: RazorpayLinkInfo | null) => {
+    const amount = cartRef.current.reduce(
+      (acc, item) => acc + item.price * item.qty,
+      0
+    );
+    settlingUpiRef.current = false;
+    setIsRazorpayOpen(true);
+    if (preloaded && preloaded.qr_data_url) {
+      setRazorpayLink(preloaded);
+      setRazorpayLoading(false);
+      return;
+    }
+    setRazorpayLink(null);
+    setRazorpayLoading(true);
+    try {
+      const res = await fetch(`${BACKEND_URL}/api/voice/razorpay-link`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          customer_id: customerRef.current.id,
+          amount: Math.max(1, amount),
+          description: `Dukaan Saathi (${customerRef.current.name})`,
+        }),
+      });
+      if (res.ok) {
+        setRazorpayLink(await res.json());
+      }
+    } catch {
+    } finally {
+      setRazorpayLoading(false);
+    }
+  };
+
+  const completeUpiSettlement = async (referenceId?: string) => {
+    if (settlingUpiRef.current) return;
+    settlingUpiRef.current = true;
+    const snapshot = [...cartRef.current];
+    const paidTotal = snapshot.reduce((acc, i) => acc + i.price * i.qty, 0);
+    setIsRazorpayOpen(false);
+    setRazorpayLink(null);
+    try {
+      const res = await fetch(`${BACKEND_URL}/api/voice/settle-upi`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          customer_id: customerRef.current.id,
+          cart: snapshot,
+          language: langRef.current,
+          reference_id: referenceId || undefined,
+        }),
+      });
+      if (res.ok) {
+        const info = await res.json();
+        setCustomer((prev) => ({
+          ...prev,
+          currentKhata: info.new_balance ?? prev.currentKhata,
+        }));
+        setKhataNotification(
+          `Razorpay UPI भुगतान सफल! Order #${info.order_id} (₹${paidTotal.toFixed(0)}) दर्ज हो गया।`
+        );
+        setTimeout(() => setKhataNotification(null), 6000);
+        refreshCustomers();
+      }
+    } catch {}
+    setCart([]);
+    publishLiveKitData({ type: "sync_cart", cart: [] });
+    publishLiveKitData({ type: "upi_paid", amount: paidTotal });
+    settlingUpiRef.current = false;
+  };
+
+  // Auto-poll live Razorpay Test Mode Payment Link every 2s while modal is open
+  useEffect(() => {
+    if (!isRazorpayOpen || !razorpayLink?.live || !razorpayLink.link_id) return;
+    let active = true;
+    const timer = setInterval(async () => {
+      try {
+        const r = await fetch(
+          `${BACKEND_URL}/api/voice/razorpay-link/${encodeURIComponent(
+            razorpayLink.link_id
+          )}/status`
+        );
+        if (!r.ok || !active) return;
+        const statusData = await r.json();
+        if (statusData?.paid) {
+          clearInterval(timer);
+          await completeUpiSettlement(razorpayLink.link_id);
+        }
+      } catch {}
+    }, 2000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [isRazorpayOpen, razorpayLink?.link_id, razorpayLink?.live]);
 
   // Mute / unmute agent audio element
   useEffect(() => {
@@ -171,10 +301,10 @@ export default function DukaanSaathiVoicePage() {
     voiceState === "listening"
       ? BloopState.listen
       : voiceState === "thinking"
-      ? BloopState.think
-      : voiceState === "speaking"
-      ? BloopState.speak
-      : BloopState.idle;
+        ? BloopState.think
+        : voiceState === "speaking"
+          ? BloopState.speak
+          : BloopState.idle;
 
   const orbColors = BLOOP_PALETTES[BloopPaletteName.blue];
 
@@ -197,7 +327,7 @@ export default function DukaanSaathiVoicePage() {
     if (isLiveKitConnected || roomRef.current) {
       try {
         await roomRef.current?.disconnect();
-      } catch {}
+      } catch { }
       roomRef.current = null;
       setIsLiveKitConnected(false);
       setVoiceState("idle");
@@ -213,7 +343,7 @@ export default function DukaanSaathiVoicePage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          customer_id: 1,
+          customer_id: customerRef.current.id,
           language: langRef.current,
           cart: cartRef.current,
         }),
@@ -227,7 +357,7 @@ export default function DukaanSaathiVoicePage() {
         if (track.kind === Track.Kind.Audio && audioPlayerRef.current) {
           track.attach(audioPlayerRef.current);
           audioPlayerRef.current.muted = isMuted;
-          audioPlayerRef.current.play().catch(() => {});
+          audioPlayerRef.current.play().catch(() => { });
         }
       });
 
@@ -236,10 +366,18 @@ export default function DukaanSaathiVoicePage() {
           const msg = JSON.parse(new TextDecoder().decode(bytes));
           if (msg.type === "agent_state") {
             const st = String(msg.state || "");
-            if (st.includes("speak")) setVoiceState("speaking");
-            else if (st.includes("think")) setVoiceState("thinking");
-            else if (st.includes("listen")) setVoiceState("listening");
-            else setVoiceState("listening");
+            if (st.includes("speak")) {
+              setVoiceState("speaking");
+              setTaskLabel("Thinking");
+            } else if (st.includes("think")) {
+              setTaskLabel((prev) =>
+                prev === "Connecting" ? "Thinking" : prev
+              );
+              setVoiceState("thinking");
+            } else {
+              setVoiceState("listening");
+              setTaskLabel("Thinking");
+            }
           } else if (msg.type === "task_status" && msg.label) {
             setTaskLabel(msg.label);
             setVoiceState("thinking");
@@ -257,25 +395,42 @@ export default function DukaanSaathiVoicePage() {
             if (msg.substitute === null) setSubstituteAlert(null);
           } else if (msg.type === "substitute_alert" && msg.substitute) {
             setSubstituteAlert(msg.substitute);
+          } else if (msg.type === "customer_updated" && msg.customer) {
+            const c = msg.customer;
+            const updated: CustomerProfile = {
+              id: Number(c.id),
+              name: String(c.name),
+              creditLimit: Number(c.credit_limit) || 2000,
+              currentKhata: Number(c.current_balance) || 0,
+            };
+            setCustomer(updated);
+            refreshCustomers();
+            setKhataNotification(
+              `खाता सक्रिय: ${updated.name} (बकाया ₹${updated.currentKhata.toFixed(0)} / सीमा ₹${updated.creditLimit})`
+            );
+            setTimeout(() => setKhataNotification(null), 4000);
           } else if (msg.type === "khata_settled" && msg.ledger_update) {
             setCart([]);
             setCustomer((prev) => ({
               ...prev,
               currentKhata: msg.ledger_update.new_balance,
             }));
+            refreshCustomers();
+            const who = msg.ledger_update.customer_name || customerRef.current.name;
             setKhataNotification(
-              `खाता स्वीकृत! Order #${msg.ledger_update.order_id} बही-खाते में दर्ज हो गया।`
+              `${who} का खाता स्वीकृत! Order #${msg.ledger_update.order_id} बही-खाते में दर्ज हो गया।`
             );
             setTimeout(() => setKhataNotification(null), 5000);
           } else if (msg.type === "open_razorpay") {
-            setIsRazorpayOpen(true);
+            openRazorpayCheckout(msg.razorpay_link || null);
           }
-        } catch {}
+        } catch { }
       });
 
       room.on(RoomEvent.Disconnected, () => {
         setIsLiveKitConnected(false);
         setVoiceState("idle");
+        setTaskLabel("Thinking");
         roomRef.current = null;
       });
 
@@ -283,6 +438,7 @@ export default function DukaanSaathiVoicePage() {
       await room.localParticipant.setMicrophoneEnabled(true);
       roomRef.current = room;
       setIsLiveKitConnected(true);
+      setTaskLabel("Thinking");
       setVoiceState("listening");
     } catch (err) {
       console.error("LiveKit connect error:", err);
@@ -305,8 +461,8 @@ export default function DukaanSaathiVoicePage() {
     const srcUrl = inlineAudio?.b64
       ? `data:${inlineAudio.mime || "audio/ogg"};base64,${inlineAudio.b64}`
       : `${BACKEND_URL}/api/voice/tts?text=${encodeURIComponent(
-          text
-        )}&lang=${langRef.current}`;
+        text
+      )}&lang=${langRef.current}`;
     const el = audioPlayerRef.current;
     if (el) {
       try {
@@ -314,7 +470,7 @@ export default function DukaanSaathiVoicePage() {
         el.src = srcUrl;
         el.load();
         await el.play();
-      } catch {}
+      } catch { }
     }
   };
 
@@ -323,14 +479,18 @@ export default function DukaanSaathiVoicePage() {
     if (!text.trim()) return;
 
     const lower = text.toLowerCase();
-    if (lower.includes("fortune") || lower.includes("cheeni") || lower.includes("दे दो")) {
+    if (lower.includes("remove") || lower.includes("hata") || lower.includes("हटा")) {
+      setTaskLabel("Removing Item");
+    } else if (lower.includes("fortune") || lower.includes("cheeni") || lower.includes("दे दो")) {
       setTaskLabel("Adding Item");
     } else if (lower.includes("khate") || lower.includes("खाते")) {
-      setTaskLabel("Updating Khata");
+      setTaskLabel("Adding to Khata");
     } else if (lower.includes("upi") || lower.includes("qr") || lower.includes("पे")) {
-      setTaskLabel("Generating QR");
+      setTaskLabel("Creating UPI QR");
+    } else if (lower.includes("saffola") || lower.includes("सफोला")) {
+      setTaskLabel("Checking Stock");
     } else {
-      setTaskLabel("Generating");
+      setTaskLabel("Thinking");
     }
 
     setVoiceState("thinking");
@@ -353,7 +513,7 @@ export default function DukaanSaathiVoicePage() {
           message: text,
           history: updatedHistory.slice(-4),
           cart: cartRef.current,
-          customer_id: 1,
+          customer_id: customerRef.current.id,
           language: langRef.current,
         }),
       });
@@ -366,7 +526,7 @@ export default function DukaanSaathiVoicePage() {
         if (Array.isArray(data.updated_cart) && (data.updated_cart.length > 0 || data.khata_approved)) {
           setCart(data.updated_cart);
         }
-        if (data.razorpay_requested) setIsRazorpayOpen(true);
+        if (data.razorpay_requested) openRazorpayCheckout(null);
         if (data.khata_approved && data.ledger_update) {
           setCustomer((prev) => ({
             ...prev,
@@ -437,11 +597,10 @@ export default function DukaanSaathiVoicePage() {
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-blue-500/10 border border-sky-500/30">
             <span
-              className={`h-2 w-2 rounded-full ${
-                isLiveKitConnected
-                  ? "bg-emerald-400 animate-pulse"
-                  : "bg-sky-400 animate-pulse"
-              }`}
+              className={`h-2 w-2 rounded-full ${isLiveKitConnected
+                ? "bg-emerald-400 animate-pulse"
+                : "bg-sky-400 animate-pulse"
+                }`}
             />
             <span className="text-sm font-bold tracking-tight text-sky-300">
               दुकान साथी
@@ -466,8 +625,38 @@ export default function DukaanSaathiVoicePage() {
         {/* Customer Khata Balance Bar */}
         <div className="hidden xl:flex items-center gap-4 px-4 py-1.5 rounded-full bg-slate-900/70 border border-slate-800 text-xs">
           <div className="flex items-center gap-1.5 text-slate-200">
-            <UserCheck className="w-3.5 h-3.5 text-sky-400" />
-            <span className="font-medium">{customer.name}</span>
+            <UserCheck className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+            {customersList.length > 0 ? (
+              <select
+                value={customer.id}
+                onChange={(e) => {
+                  const chosen = customersList.find(
+                    (c) => c.id === Number(e.target.value)
+                  );
+                  if (chosen) {
+                    setCustomer(chosen);
+                    publishLiveKitData({
+                      type: "set_customer",
+                      customer_id: chosen.id,
+                      name: chosen.name,
+                    });
+                  }
+                }}
+                className="bg-transparent font-semibold text-slate-100 focus:outline-none cursor-pointer"
+              >
+                {customersList.map((c) => (
+                  <option
+                    key={c.id}
+                    value={c.id}
+                    className="bg-slate-950 text-slate-100"
+                  >
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="font-medium">{customer.name}</span>
+            )}
           </div>
           <div className="h-3 w-px bg-slate-700" />
           <div className="text-slate-400">
@@ -547,15 +736,14 @@ export default function DukaanSaathiVoicePage() {
         {/* Left / Center Column: LiveKit Voice Stage (7 of 12 cols) */}
         <main className="lg:col-span-7 flex flex-col items-center justify-between p-6 relative overflow-y-auto">
           <div
-            className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-96 h-96 rounded-full blur-[140px] pointer-events-none transition-all duration-700 ${
-              voiceState === "listening"
-                ? "bg-sky-500/30 scale-125"
-                : voiceState === "speaking"
+            className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-96 h-96 rounded-full blur-[140px] pointer-events-none transition-all duration-700 ${voiceState === "listening"
+              ? "bg-sky-500/30 scale-125"
+              : voiceState === "speaking"
                 ? "bg-blue-500/35 scale-125"
                 : voiceState === "thinking"
-                ? "bg-indigo-500/35 scale-115"
-                : "bg-blue-600/20 scale-100"
-            }`}
+                  ? "bg-indigo-500/35 scale-115"
+                  : "bg-blue-600/20 scale-100"
+              }`}
           />
 
           {khataNotification && (
@@ -603,11 +791,10 @@ export default function DukaanSaathiVoicePage() {
           >
             <div className="relative flex items-center justify-center h-[260px] w-[260px]">
               <div
-                className={`absolute inset-0 flex items-center justify-center transition-all duration-300 ${
-                  voiceState === "thinking"
-                    ? "opacity-0 scale-90 pointer-events-none"
-                    : "opacity-100 scale-100"
-                }`}
+                className={`absolute inset-0 flex items-center justify-center transition-all duration-300 ${voiceState === "thinking"
+                  ? "opacity-0 scale-90 pointer-events-none"
+                  : "opacity-100 scale-100"
+                  }`}
               >
                 <OrbBloop
                   size={250}
@@ -616,8 +803,8 @@ export default function DukaanSaathiVoicePage() {
                     voiceState === "listening"
                       ? "mic"
                       : voiceState === "speaking"
-                      ? "file"
-                      : "ambient"
+                        ? "file"
+                        : "ambient"
                   }
                   audioElement={audioPlayerRef}
                   bloopColorMain={orbColors.main}
@@ -631,11 +818,10 @@ export default function DukaanSaathiVoicePage() {
               </div>
 
               <div
-                className={`absolute inset-0 flex items-center justify-center transition-all duration-300 ${
-                  voiceState === "thinking"
-                    ? "opacity-100 scale-100"
-                    : "opacity-0 scale-95 pointer-events-none"
-                }`}
+                className={`absolute inset-0 flex items-center justify-center transition-all duration-300 ${voiceState === "thinking"
+                  ? "opacity-100 scale-100"
+                  : "opacity-0 scale-95 pointer-events-none"
+                  }`}
               >
                 <GeneratingOrb
                   renderer="css"
@@ -664,15 +850,14 @@ export default function DukaanSaathiVoicePage() {
 
             <div className="mt-5 flex items-center gap-2 px-4 py-1.5 rounded-full bg-slate-900/90 border border-slate-800 text-xs font-medium backdrop-blur-md">
               <span
-                className={`h-2.5 w-2.5 rounded-full ${
-                  voiceState === "listening"
-                    ? "bg-sky-400 animate-ping"
-                    : voiceState === "speaking"
+                className={`h-2.5 w-2.5 rounded-full ${voiceState === "listening"
+                  ? "bg-sky-400 animate-ping"
+                  : voiceState === "speaking"
                     ? "bg-blue-400 animate-bounce"
                     : voiceState === "thinking"
-                    ? "bg-indigo-400 animate-pulse"
-                    : "bg-slate-500"
-                }`}
+                      ? "bg-indigo-400 animate-pulse"
+                      : "bg-slate-500"
+                  }`}
               />
               <span className="text-slate-200">
                 {voiceState === "listening"
@@ -680,7 +865,7 @@ export default function DukaanSaathiVoicePage() {
                   : voiceState === "speaking"
                   ? "🗣️ दुकानदार बोल रहा है (बोलकर बीच में रोक सकते हैं)..."
                   : voiceState === "thinking"
-                  ? "⚡ स्टॉक व खाते की जांच हो रही है..."
+                  ? `⚡ ${taskLabel}...`
                   : "ऑर्ब या बटन दबाकर लाइव वॉइस शुरू करें (Start LiveKit Voice)"}
               </span>
             </div>
@@ -736,11 +921,10 @@ export default function DukaanSaathiVoicePage() {
             <button
               disabled={isConnecting}
               onClick={toggleVoiceSession}
-              className={`flex items-center gap-2.5 px-6 py-2.5 rounded-full font-bold text-xs transition-all shadow-lg disabled:opacity-60 ${
-                isLiveKitConnected
-                  ? "bg-rose-600 hover:bg-rose-500 text-white shadow-rose-600/30"
-                  : "bg-gradient-to-r from-blue-600 to-sky-500 hover:from-blue-500 hover:to-sky-400 text-white shadow-blue-500/30"
-              }`}
+              className={`flex items-center gap-2.5 px-6 py-2.5 rounded-full font-bold text-xs transition-all shadow-lg disabled:opacity-60 ${isLiveKitConnected
+                ? "bg-rose-600 hover:bg-rose-500 text-white shadow-rose-600/30"
+                : "bg-gradient-to-r from-blue-600 to-sky-500 hover:from-blue-500 hover:to-sky-400 text-white shadow-blue-500/30"
+                }`}
             >
               {isLiveKitConnected ? (
                 <>
@@ -900,17 +1084,16 @@ export default function DukaanSaathiVoicePage() {
               </div>
               <div className="h-1.5 w-full bg-slate-800 rounded-full overflow-hidden">
                 <div
-                  className={`h-full transition-all duration-500 rounded-full ${
-                    customer.currentKhata + cartTotal > customer.creditLimit
-                      ? "bg-rose-500"
-                      : "bg-gradient-to-r from-blue-600 to-sky-400"
-                  }`}
+                  className={`h-full transition-all duration-500 rounded-full ${customer.currentKhata + cartTotal > customer.creditLimit
+                    ? "bg-rose-500"
+                    : "bg-gradient-to-r from-blue-600 to-sky-400"
+                    }`}
                   style={{
                     width: `${Math.min(
                       100,
                       ((customer.currentKhata + cartTotal) /
                         customer.creditLimit) *
-                        100
+                      100
                     )}%`,
                   }}
                 />
@@ -930,7 +1113,7 @@ export default function DukaanSaathiVoicePage() {
 
               <Button
                 disabled={cart.length === 0}
-                onClick={() => sendVoiceMessage("ऑनलाइन UPI से पे करूँगा")}
+                onClick={() => openRazorpayCheckout(null)}
                 className="w-full bg-gradient-to-r from-blue-600 to-sky-500 hover:from-blue-500 hover:to-sky-400 text-white font-bold text-xs py-5 rounded-xl flex items-center justify-center gap-1.5 shadow-lg shadow-blue-600/25"
               >
                 <QrCode className="w-4 h-4" />
@@ -941,21 +1124,24 @@ export default function DukaanSaathiVoicePage() {
         </aside>
       </div>
 
-      {/* Simulated Razorpay UPI Payment Modal */}
+      {/* Live Razorpay Test Mode UPI Checkout Modal */}
       {isRazorpayOpen && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 max-w-sm w-full space-y-5 animate-in zoom-in-95 duration-200">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 max-w-sm w-full space-y-4 animate-in zoom-in-95 duration-200">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <div className="flex items-center gap-2">
                 <div className="p-1.5 bg-blue-500/15 rounded-lg text-sky-400 font-bold text-xs">
                   Razorpay
                 </div>
                 <span className="text-sm font-bold text-white">
-                  Instant UPI Checkout
+                  Live Test UPI Checkout
                 </span>
               </div>
               <button
-                onClick={() => setIsRazorpayOpen(false)}
+                onClick={() => {
+                  setIsRazorpayOpen(false);
+                  setRazorpayLink(null);
+                }}
                 className="text-slate-500 hover:text-white text-xs px-2 py-1"
               >
                 ✕
@@ -964,57 +1150,55 @@ export default function DukaanSaathiVoicePage() {
 
             <div className="text-center space-y-1">
               <div className="text-xs text-slate-400">
-                दुकान साथी मर्चेंट भुगतान
+                दुकान साथी • {customer.name}
               </div>
               <div className="text-2xl font-black text-sky-400 tabular-nums">
-                ₹{cartTotal.toFixed(2)}
+                ₹{(razorpayLink?.amount ?? cartTotal).toFixed(2)}
               </div>
+              {razorpayLink?.live && (
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-950/70 border border-emerald-500/40 text-[10px] font-mono text-emerald-300">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-ping" />
+                  Listening for Razorpay payment...
+                </div>
+              )}
             </div>
 
-            <div className="bg-white p-4 rounded-xl flex flex-col items-center justify-center mx-auto w-48 h-48 shadow-inner">
-              <QrCode className="w-36 h-36 text-slate-950" />
-              <div className="text-[10px] text-slate-600 font-mono mt-1 font-bold">
-                dukaansaathi@razorpay
-              </div>
+            <div className="bg-white p-3 rounded-xl flex flex-col items-center justify-center mx-auto w-56 h-56 shadow-inner">
+              {razorpayLoading || !razorpayLink?.qr_data_url ? (
+                <div className="text-xs text-slate-500 font-medium animate-pulse">
+                  Creating Razorpay QR...
+                </div>
+              ) : (
+                <img
+                  src={razorpayLink.qr_data_url}
+                  alt="Scan to open Razorpay Test UPI Checkout"
+                  className="w-48 h-48 object-contain"
+                />
+              )}
             </div>
 
-            <p className="text-[11px] text-center text-slate-400">
-              किसी भी UPI ऐप (GPay, PhonePe, Paytm) से स्कैन करके भुगतान करें
+            <p className="text-[11px] text-center text-slate-400 leading-relaxed">
+              फोन कैमरे से स्कैन करें → Razorpay में{" "}
+              <span className="text-sky-300 font-mono">UPI / success@razorpay</span>{" "}
+              चुनें। भुगतान होते ही यहाँ अपने-आप कन्फर्म हो जाएगा।
             </p>
 
+            {razorpayLink?.short_url && razorpayLink.live && (
+              <a
+                href={razorpayLink.short_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="block w-full text-center py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sky-300 font-semibold text-xs transition-colors"
+              >
+                Open Razorpay Checkout in Browser ↗
+              </a>
+            )}
+
             <Button
-              onClick={async () => {
-                const paidTotal = cartTotal;
-                const snapshot = [...cart];
-                setIsRazorpayOpen(false);
-                try {
-                  const res = await fetch(`${BACKEND_URL}/api/voice/settle-upi`, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({
-                      customer_id: 1,
-                      cart: snapshot,
-                      language: langRef.current,
-                    }),
-                  });
-                  if (res.ok) {
-                    const info = await res.json();
-                    setCustomer((prev) => ({
-                      ...prev,
-                      currentKhata: info.new_balance ?? prev.currentKhata,
-                    }));
-                    setKhataNotification(
-                      `UPI भुगतान सफल! Order #${info.order_id} (₹${paidTotal.toFixed(0)}) दर्ज हो गया।`
-                    );
-                    setTimeout(() => setKhataNotification(null), 5000);
-                  }
-                } catch {}
-                setCart([]);
-                publishLiveKitData({ type: "sync_cart", cart: [] });
-              }}
+              onClick={() => completeUpiSettlement(razorpayLink?.link_id)}
               className="w-full bg-gradient-to-r from-blue-600 to-sky-500 hover:from-blue-500 hover:to-sky-400 text-white font-bold text-xs py-3 rounded-xl"
             >
-              ✓ भुगतान पूर्ण करें (Simulate Success)
+              ✓ भुगतान पूर्ण करें (Instant Test Confirm)
             </Button>
           </div>
         </div>

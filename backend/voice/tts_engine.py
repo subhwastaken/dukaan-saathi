@@ -118,6 +118,8 @@ def _synthesize_kokoro_sync(text: str, lang: str) -> Optional[Tuple[bytes, str]]
 
 
 async def _synthesize_sarvam(text: str, lang: str) -> Optional[Tuple[bytes, str]]:
+    if not settings.USE_SARVAM:
+        return None
     api_key = (settings.SARVAM_API_KEY or "").strip()
     target_lang = SARVAM_LANG_MAP.get(lang)
     if not api_key or not target_lang:
@@ -162,8 +164,8 @@ async def synthesize_speech(text: str, lang: str = "hi") -> Tuple[bytes, str, st
 
     result: Optional[Tuple[bytes, str, str]] = None
 
-    # 1. Sarvam AI Bulbul v3 (primary when SARVAM_API_KEY is set — natural 24kHz Indian voices across all 10 languages)
-    if (settings.SARVAM_API_KEY or "").strip():
+    # 1. Sarvam AI Bulbul v3 (only when USE_SARVAM=true and SARVAM_API_KEY is set)
+    if settings.USE_SARVAM and (settings.SARVAM_API_KEY or "").strip():
         try:
             sarvam_res = await _synthesize_sarvam(clean_text, lang_code)
             if sarvam_res and len(sarvam_res[0]) > 0:
