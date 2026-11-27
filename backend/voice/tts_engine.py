@@ -188,6 +188,36 @@ async def _synthesize_sarvam(text: str, lang: str) -> Optional[Tuple[bytes, str]
     return None
 
 
+async def stream_edge_tts(text: str, lang: str = "hi") -> AsyncIterator[bytes]:
+    """
+    Streams natural Microsoft Edge HD Neural MP3 audio (zero API key, far better Hindi than Kokoro).
+    """
+    clean_text = (text or "").strip()
+    if not clean_text:
+        return
+    lang_code = (lang or "hi").lower().split("-")[0]
+    voice = INDIC_NEURAL_VOICES.get(lang_code, "hi-IN-MadhurNeural")
+    cache_key = (f"edge:{lang_code}", clean_text)
+    cached = _audio_cache.get(cache_key)
+    if cached and cached[0]:
+        _audio_cache.move_to_end(cache_key)
+        yield cached[0]
+        return
+
+    collected: list[bytes] = []
+    comm = edge_tts.Communicate(clean_text, voice, rate="+6%")
+    async for chunk in comm.stream():
+        if chunk["type"] == "audio" and chunk.get("data"):
+            data = chunk["data"]
+            collected.append(data)
+            yield data
+
+    if collected:
+        _audio_cache[cache_key] = (b"".join(collected), "audio/mpeg", f"EdgeNeural-{voice}")
+        if len(_audio_cache) > _MAX_CACHE:
+            _audio_cache.popitem(last=False)
+
+
 async def synthesize_speech(text: str, lang: str = "hi") -> Tuple[bytes, str, str]:
     """
     Returns (audio_bytes, media_type, engine_label). Uses LRU cache for instant repeat replies.
@@ -213,8 +243,8 @@ async def synthesize_speech(text: str, lang: str = "hi") -> Tuple[bytes, str, st
         except Exception:
             pass
 
-    # 2. Local Kokoro-82M ONNX fallback for Hindi & English (100% offline, OGG/Vorbis)
-    if result is None and lang_code in ("hi", "en"):
+    # 2. Local Kokoro-82M ONNX for English ONLY (never use Kokoro for Hindi; Edge Neural Hindi sounds much better)
+    if result is None and lang_code == "en":
         try:
             res = await asyncio.to_thread(_synthesize_kokoro_sync, clean_text, lang_code)
             if res and len(res[0]) > 0:
@@ -222,12 +252,11 @@ async def synthesize_speech(text: str, lang: str = "hi") -> Tuple[bytes, str, st
         except Exception:
             pass
 
-    # 3. Microsoft Edge HD Neural (zero-key neural fallback)
+    # 3. Microsoft Edge HD Neural (primary for Hindi + all regional Indian languages when USE_SARVAM=false)
     if result is None:
         voice = INDIC_NEURAL_VOICES.get(lang_code, "hi-IN-MadhurNeural")
         try:
-            comm = edge_tts.Communicate(clean_text, voice)
-            chunks = [c["data"] async for c in comm.stream() if c["type"] == "audio"]
+            chunks = [c async for c in stream_edge_tts(clean_text, lang_code)]
             audio_data = b"".join(chunks)
             if len(audio_data) > 0:
                 result = (audio_data, "audio/mpeg", f"EdgeNeural-{voice}")

@@ -45,7 +45,7 @@ from backend.db.models import CatalogItem, Customer
 from backend.db.seed import seed_database
 from backend.db.session import AsyncSessionLocal, init_db
 from backend.payments.razorpay_client import create_live_razorpay_qr
-from backend.voice.tts_engine import get_sarvam_client, stream_sarvam_tts, synthesize_speech, warmup_tts
+from backend.voice.tts_engine import get_sarvam_client, stream_edge_tts, stream_sarvam_tts, synthesize_speech, warmup_tts
 
 REC_LANG_MAP = {
     "hi": "hi-IN",
@@ -60,9 +60,9 @@ REC_LANG_MAP = {
 }
 
 LANGUAGE_PROMPTS = {
-    "auto": "Reply in the exact language and natural style the customer just spoke (natural English if they spoke English, natural Hindi/Hinglish if they spoke Hindi or mixed Hindi+English, Kannada if Kannada, etc.). Keep replies short (1-2 crisp spoken sentences).",
+    "auto": "STRICT LANGUAGE MIRRORING: ALWAYS reply in the EXACT same language as the customer's LATEST message. If the customer speaks English, reply 100% in natural English (NEVER switch to Hindi). If they speak Hindi or Hinglish, reply in natural Devanagari Hindi. If they speak Kannada, Tamil, Telugu, Bengali, Marathi, Gujarati, or Malayalam, reply in that language. Keep replies short (1-2 crisp spoken sentences).",
     "hi": "Speak ONLY in natural Devanagari Hindi (never Romanized Hinglish). Keep replies short (1-2 crisp spoken sentences).",
-    "en": "Speak in crisp, warm Indian English ('Yes bhaiya', 'Shall I add that?'). Keep replies short (1-2 crisp spoken sentences).",
+    "en": "Speak ONLY in crisp, warm Indian English. Keep replies short (1-2 crisp spoken sentences).",
     "kn": "Speak ONLY in natural colloquial Kannada script. Keep replies short (1-2 crisp spoken sentences).",
     "ta": "Speak ONLY in natural colloquial Tamil script. Keep replies short (1-2 crisp spoken sentences).",
     "te": "Speak ONLY in natural colloquial Telugu script. Keep replies short (1-2 crisp spoken sentences).",
@@ -73,11 +73,36 @@ LANGUAGE_PROMPTS = {
 }
 
 
+def _detect_script_language(text: str, fallback: str = "en") -> str:
+    """Infers language from Unicode script so English text never goes to Hindi TTS and vice versa."""
+    if not text:
+        return fallback
+    for ch in text:
+        cp = ord(ch)
+        if 0x0900 <= cp <= 0x097F:
+            return "mr" if fallback == "mr" else "hi"
+        if 0x0C80 <= cp <= 0x0CFF:
+            return "kn"
+        if 0x0B80 <= cp <= 0x0BFF:
+            return "ta"
+        if 0x0C00 <= cp <= 0x0C7F:
+            return "te"
+        if 0x0980 <= cp <= 0x09FF:
+            return "bn"
+        if 0x0A80 <= cp <= 0x0AFF:
+            return "gu"
+        if 0x0D00 <= cp <= 0x0D7F:
+            return "ml"
+    if any("a" <= ch.lower() <= "z" for ch in text):
+        return "en"
+    return fallback
+
+
 def _effective_language(state_ref: Dict[str, Any]) -> str:
     lang = state_ref.get("language", "auto")
     if lang == "auto" or lang not in REC_LANG_MAP:
-        detected = state_ref.get("detected_language", "hi")
-        return detected if detected in REC_LANG_MAP else "hi"
+        detected = state_ref.get("detected_language", "en")
+        return detected if detected in REC_LANG_MAP else "en"
     return lang
 
 
@@ -191,10 +216,14 @@ class DukaanIndicSTT(stt.STT):
             best_of=1,
             vad_filter=False,
             condition_on_previous_text=False,
-            initial_prompt="Kirana store order: Saffola, Fortune oil, cheeni, atta, dal, khata, UPI.",
+            initial_prompt="Grocery order: milk, oil, sugar, rice, atta, dal, khata, UPI.",
         )
         text = " ".join(s.text.strip() for s in segs).strip()
         detected_short = getattr(info, "language", None)
+        if text:
+            script_lang = _detect_script_language(text, fallback=detected_short or "en")
+            if script_lang != "en" or detected_short not in REC_LANG_MAP:
+                detected_short = script_lang
         return text, detected_short
 
     async def _recognize_impl(
@@ -268,14 +297,37 @@ class _DukaanTTSStream(tts.ChunkedStream):
         self._engine = tts_engine
 
     async def _run(self, output_emitter: tts.AudioEmitter) -> None:
-        lang = _effective_language(self._engine.state_ref)
         clean_text = _sanitize_spoken_text(self._input_text)
         if not clean_text:
             return
+        # Always match TTS voice to the actual script of the spoken reply
+        lang = _detect_script_language(clean_text, fallback=_effective_language(self._engine.state_ref))
         if settings.USE_SARVAM and (settings.SARVAM_API_KEY or "").strip():
             initialized = False
             try:
                 async for chunk in stream_sarvam_tts(clean_text, lang):
+                    if not initialized:
+                        output_emitter.initialize(
+                            request_id=uuid.uuid4().hex,
+                            sample_rate=24000,
+                            num_channels=1,
+                            mime_type="audio/mpeg",
+                        )
+                        initialized = True
+                    output_emitter.push(chunk)
+                if initialized:
+                    output_emitter.flush()
+                    return
+            except Exception:
+                if initialized:
+                    output_emitter.flush()
+                    return
+
+        # When USE_SARVAM=False: stream Microsoft Edge HD Neural for Hindi & regional Indian languages (never Kokoro Hindi)
+        if lang != "en":
+            initialized = False
+            try:
+                async for chunk in stream_edge_tts(clean_text, lang):
                     if not initialized:
                         output_emitter.initialize(
                             request_id=uuid.uuid4().hex,
@@ -811,11 +863,12 @@ async def _build_system_instructions(
 
     return (
         f"You are Raju, a friendly Indian Kirana shopkeeper at Dukaan Saathi. "
+        f"{lang_rule} "
         f"Do NOT introduce yourself or announce your name unprompted — just greet warmly and ask what they need. "
         f"Happily accept whatever the customer calls you (bhaiya, uncle, boss, shopkeeper, etc.) without ever correcting them. "
-        f"Only mention your name ('Main Raju hoon') if they directly ask your name, or when telling them to hand cash to Raju at the counter; if they ask what you do ('aap kya kar rahe ho'), reply naturally that you run this Kirana shop ('Main yeh dukaan chalata hoon'). "
+        f"Only mention your name (Raju) if they directly ask your name, or when telling them to hand cash to Raju at the counter; if they ask what you do, reply naturally in their language that you run this Kirana store. "
         f"NEVER mention 'Nemotron', 'AI', 'model', or internal tool/function names. "
-        f"{lang_rule} Speak ONLY plain spoken words — NEVER use markdown, asterisks (**), bullet lists, numbered lists, or XML. "
+        f"Speak ONLY plain spoken words — NEVER use markdown, asterisks (**), bullet lists, numbered lists, or XML. "
         f"Keep every reply ultra-short: 1 to 2 natural sentences (under 22 words). "
         f"Answer normal questions or cooking tips warmly; for non-grocery items like an iPhone, politely joke that you only sell groceries. "
         f"{customer_ctx}"
