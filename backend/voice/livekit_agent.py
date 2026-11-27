@@ -2,7 +2,7 @@
 LiveKit Real-Time Voice Agent Worker for Dukaan Saathi.
 Replaces brittle browser WebSpeech + raw WebSocket hacks with full-duplex WebRTC:
 - Silero Neural VAD (real noise gating + instant barge-in / interruption)
-- Groq Whisper STT (if GROQ_API_KEY set) or zero-key Indic STT (9 Indian languages + English)
+- Sarvam AI Saarika v2 STT (if SARVAM_API_KEY set) or local faster-whisper small on Apple Metal MPS / CPU int8 (no Groq)
 - NVIDIA NIM Nemotron (no-think fast mode) with native @function_tool DB actions
 - Hybrid Kokoro-82M Local (Hindi/English) + Sarvam/Edge Neural (regional Indic) TTS
 - Real-time LiveKit Data Channel sync for Cart, Smart Substitutes, Khata & GeneratingOrb state
@@ -17,7 +17,8 @@ import uuid
 import wave
 from typing import Any, Dict, List, Optional
 
-import speech_recognition as sr
+import httpx
+from faster_whisper import WhisperModel
 from sqlalchemy import select
 
 from livekit import rtc
@@ -85,23 +86,89 @@ def _pcm_buffer_to_wav(buffer: AudioBuffer) -> bytes:
     return out.getvalue()
 
 
+_whisper_model: Optional[WhisperModel] = None
+
+
+def _get_whisper() -> WhisperModel:
+    global _whisper_model
+    if _whisper_model is None:
+        try:
+            _whisper_model = WhisperModel(
+                "small",
+                device="mps",
+                compute_type="float16",
+                download_root=settings.WHISPER_MODEL_DIR,
+            )
+        except Exception:
+            _whisper_model = WhisperModel(
+                "small",
+                device="cpu",
+                compute_type="int8",
+                cpu_threads=8,
+                download_root=settings.WHISPER_MODEL_DIR,
+            )
+        # Pre-warm Metal / CPU kernels so the first live turn hits ~0.7s instead of paying shader compile cost
+        try:
+            silent_wav = io.BytesIO()
+            with wave.open(silent_wav, "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(16000)
+                wf.writeframes(b"\x00\x00" * 3200)
+            silent_wav.seek(0)
+            segs, _ = _whisper_model.transcribe(silent_wav, beam_size=1, best_of=1, vad_filter=False)
+            for _ in segs:
+                pass
+        except Exception:
+            pass
+    return _whisper_model
+
+
 class DukaanIndicSTT(stt.STT):
-    """Zero-key Indic STT backed by LiveKit's Silero VAD segmentation (uses Groq Whisper when key is set)."""
+    """
+    Fast Indic STT (no Groq):
+    1. Primary (if SARVAM_API_KEY set): Sarvam AI Saarika v2 (~300ms, native Hinglish + 11 Indian languages).
+    2. Local default (100% offline on external drive): faster-whisper small int8 (all Indian languages + English).
+    """
 
     def __init__(self, state_ref: Dict[str, Any]):
         super().__init__(capabilities=stt.STTCapabilities(streaming=False, interim_results=False))
         self._state = state_ref
-        self._recognizer = sr.Recognizer()
 
-    def _recognize_sync(self, wav_bytes: bytes, rec_lang: str) -> str:
+    async def _transcribe_sarvam(self, wav_bytes: bytes, lang_code: str) -> Optional[str]:
+        api_key = (settings.SARVAM_API_KEY or "").strip()
+        if not api_key or not wav_bytes:
+            return None
+        sarvam_lang = REC_LANG_MAP.get(lang_code, "hi-IN")
+        try:
+            async with httpx.AsyncClient(timeout=6.0) as client:
+                resp = await client.post(
+                    "https://api.sarvam.ai/speech-to-text",
+                    headers={"api-subscription-key": api_key},
+                    files={"file": ("speech.wav", wav_bytes, "audio/wav")},
+                    data={"model": "saarika:v2", "language_code": sarvam_lang},
+                )
+                if resp.status_code == 200:
+                    return (resp.json().get("transcript") or "").strip()
+        except Exception:
+            pass
+        return None
+
+    def _transcribe_local_whisper(self, wav_bytes: bytes, lang_code: str) -> str:
         if not wav_bytes:
             return ""
-        with sr.AudioFile(io.BytesIO(wav_bytes)) as source:
-            audio = self._recognizer.record(source)
-        try:
-            return self._recognizer.recognize_google(audio, language=rec_lang)
-        except Exception:
-            return ""
+        model = _get_whisper()
+        whisper_lang = lang_code if lang_code in ("hi", "en", "kn", "ta", "te", "bn", "mr", "gu", "ml") else None
+        segs, _ = model.transcribe(
+            io.BytesIO(wav_bytes),
+            language=whisper_lang,
+            beam_size=1,
+            best_of=1,
+            vad_filter=False,
+            condition_on_previous_text=False,
+            initial_prompt="Kirana store order: Saffola, Fortune oil, cheeni, atta, dal, khata, UPI.",
+        )
+        return " ".join(s.text.strip() for s in segs).strip()
 
     async def _recognize_impl(
         self,
@@ -113,7 +180,11 @@ class DukaanIndicSTT(stt.STT):
         lang_code = self._state.get("language", "hi")
         rec_lang = REC_LANG_MAP.get(lang_code, "hi-IN")
         wav_bytes = _pcm_buffer_to_wav(buffer)
-        text = await asyncio.to_thread(self._recognize_sync, wav_bytes, rec_lang)
+
+        text = await self._transcribe_sarvam(wav_bytes, lang_code)
+        if not text:
+            text = await asyncio.to_thread(self._transcribe_local_whisper, wav_bytes, lang_code)
+
         return stt.SpeechEvent(
             type=stt.SpeechEventType.FINAL_TRANSCRIPT,
             alternatives=[stt.SpeechData(language=rec_lang, text=text or "")],
@@ -312,6 +383,7 @@ async def entrypoint(ctx: JobContext):
     async with AsyncSessionLocal() as session:
         await seed_database(session)
     asyncio.create_task(asyncio.to_thread(warmup_tts))
+    asyncio.create_task(asyncio.to_thread(_get_whisper))
 
     await ctx.connect()
     participant = await ctx.wait_for_participant()
@@ -331,12 +403,8 @@ async def entrypoint(ctx: JobContext):
 
     instructions = await _build_system_instructions(state_ref["customer_id"], state_ref["language"])
 
-    # Pick STT: Groq Whisper (ultra-fast) if GROQ_API_KEY is set, else zero-key Indic STT
-    if settings.GROQ_API_KEY and len(settings.GROQ_API_KEY.strip()) > 10:
-        from livekit.plugins import groq as lk_groq
-        stt_plugin = lk_groq.STT(api_key=settings.GROQ_API_KEY, model="whisper-large-v3-turbo")
-    else:
-        stt_plugin = DukaanIndicSTT(state_ref)
+    # STT: Sarvam Saarika v2 (if SARVAM_API_KEY set) -> Local faster-whisper small (100% offline, no Groq)
+    stt_plugin = DukaanIndicSTT(state_ref)
 
     llm_plugin = lk_openai.LLM(
         model=settings.NVIDIA_MODEL,
