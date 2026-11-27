@@ -272,3 +272,138 @@ body {
     scale: 1.2;
   }
 }
+
+/* Premium UI Micro-Interactions & Ambient Motion */
+@keyframes aurora-drift-a {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(24px, 18px, 0) scale(1.07);
+  }
+}
+
+@keyframes aurora-drift-b {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-26px, 20px, 0) scale(1.06);
+  }
+}
+
+@keyframes orb-ripple {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.45;
+  }
+  100% {
+    transform: scale(1.26);
+    opacity: 0;
+  }
+}
+
+@keyframes msg-enter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.985);
+    filter: blur(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0);
+  }
+}
+
+@keyframes cart-item-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(14px, 0, 0) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes num-pop {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.09);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.aurora-drift-a {
+  animation: aurora-drift-a 20s ease-in-out infinite;
+}
+
+.aurora-drift-b {
+  animation: aurora-drift-b 24s ease-in-out infinite;
+}
+
+.orb-ripple {
+  animation: orb-ripple 2.4s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.orb-ripple-delay {
+  animation: orb-ripple 2.4s cubic-bezier(0.16, 1, 0.3, 1) 1.2s infinite;
+}
+
+.msg-enter {
+  animation: msg-enter 0.36s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.cart-item-in {
+  animation: cart-item-in 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.num-pop {
+  animation: num-pop 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.glass-sheen {
+  position: relative;
+  overflow: hidden;
+}
+
+.glass-sheen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    115deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.55) 48%,
+    transparent 76%
+  );
+  transform: translateX(-120%);
+  transition: transform 0.65s cubic-bezier(0.16, 1, 0.3, 1);
+  pointer-events: none;
+}
+
+.glass-sheen:hover::after {
+  transform: translateX(120%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aurora-drift-a,
+  .aurora-drift-b,
+  .orb-ripple,
+  .orb-ripple-delay,
+  .msg-enter,
+  .cart-item-in,
+  .num-pop {
+    animation: none !important;
+  }
+  .glass-sheen::after {
+    display: none;
+  }
+}

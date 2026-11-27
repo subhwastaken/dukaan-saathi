@@ -102,25 +102,6 @@ const formatDetectedLanguage = (code: string): string => {
 const INITIAL_GREETING =
   "Welcome to Dukaan Saathi! Tap the orb to talk in English, Hindi, Hinglish, or any regional language.";
 
-const TEST_SCENARIOS = [
-  {
-    title: "1. Check Out-of-Stock Oil",
-    speech: "Do you have Saffola oil?",
-  },
-  {
-    title: "2. Add Substitute + Sugar",
-    speech: "Add Fortune sunflower oil and 2 kg sugar",
-  },
-  {
-    title: "3. Named Khata Checkout",
-    speech: "My name is Ram, put this on my Khata",
-  },
-  {
-    title: "4. Pay via Razorpay UPI",
-    speech: "Checkout and pay via UPI QR",
-  },
-];
-
 export default function DukaanSaathiVoicePage() {
   const [selectedLanguage, setSelectedLanguage] = useState("auto");
   const [detectedLanguage, setDetectedLanguage] = useState<string | null>(null);
@@ -628,10 +609,10 @@ export default function DukaanSaathiVoicePage() {
     <div className="relative flex flex-col h-screen w-screen sarvam-canvas text-[#13121E] overflow-hidden font-sans select-none">
       {/* Ambient Sarvam-inspired Aurora Mesh Blobs */}
       <div className="pointer-events-none fixed inset-0 overflow-hidden z-0">
-        <div className="absolute -top-28 -left-24 w-[34rem] h-[34rem] rounded-full bg-[#FDBA74]/30 blur-[120px]" />
-        <div className="absolute -top-20 right-[-6rem] w-[36rem] h-[36rem] rounded-full bg-[#A5B4FC]/35 blur-[130px]" />
-        <div className="absolute -bottom-32 left-1/4 w-[32rem] h-[32rem] rounded-full bg-[#7DD3FC]/30 blur-[120px]" />
-        <div className="absolute bottom-8 right-1/4 w-[24rem] h-[24rem] rounded-full bg-[#BBF7D0]/20 blur-[110px]" />
+        <div className="aurora-drift-a absolute -top-28 -left-24 w-[34rem] h-[34rem] rounded-full bg-[#FDBA74]/30 blur-[120px]" />
+        <div className="aurora-drift-b absolute -top-20 right-[-6rem] w-[36rem] h-[36rem] rounded-full bg-[#A5B4FC]/35 blur-[130px]" />
+        <div className="aurora-drift-a absolute -bottom-32 left-1/4 w-[32rem] h-[32rem] rounded-full bg-[#7DD3FC]/30 blur-[120px]" />
+        <div className="aurora-drift-b absolute bottom-8 right-1/4 w-[24rem] h-[24rem] rounded-full bg-[#BBF7D0]/20 blur-[110px]" />
       </div>
 
       {/* Audio Element attached to LiveKit Remote Audio Track (or REST fallback) */}
@@ -810,7 +791,7 @@ export default function DukaanSaathiVoicePage() {
 
             <button
               onClick={() => setIsMuted(!isMuted)}
-              className="p-2 rounded-full bg-white/80 hover:bg-white border border-slate-200/80 text-[#4B526E] hover:text-[#13121E] transition-all shadow-xs"
+              className="p-2 rounded-full bg-white/80 hover:bg-white border border-slate-200/80 text-[#4B526E] hover:text-[#13121E] transition-all duration-200 hover:scale-105 active:scale-90 shadow-xs cursor-pointer"
               title={isMuted ? "Unmute Voice" : "Mute Voice"}
             >
               {isMuted ? (
@@ -890,10 +871,28 @@ export default function DukaanSaathiVoicePage() {
 
           {/* Center Stage: Component 1 (OrbBloop) + Component 2 (GeneratingOrb) */}
           <div
-            className="relative flex flex-col items-center justify-center my-auto py-2 cursor-pointer z-10 shrink-0"
+            className="relative flex flex-col items-center justify-center my-auto py-2 cursor-pointer z-10 shrink-0 group"
             onClick={toggleVoiceSession}
           >
             <div className="relative flex items-center justify-center h-[260px] w-[260px]">
+              {(voiceState === "listening" || voiceState === "speaking") && (
+                <>
+                  <span
+                    className={`orb-ripple pointer-events-none absolute inset-1 rounded-full border-2 ${
+                      voiceState === "listening"
+                        ? "border-sky-400/50"
+                        : "border-indigo-400/55"
+                    }`}
+                  />
+                  <span
+                    className={`orb-ripple-delay pointer-events-none absolute inset-1 rounded-full border ${
+                      voiceState === "listening"
+                        ? "border-emerald-400/40"
+                        : "border-blue-400/45"
+                    }`}
+                  />
+                </>
+              )}
               <div
                 className={`absolute inset-0 flex items-center justify-center transition-all duration-300 ${
                   voiceState === "thinking"
@@ -993,7 +992,10 @@ export default function DukaanSaathiVoicePage() {
           {/* Transcripts / Subtitles */}
           <div className="w-full max-w-xl space-y-2.5 my-3 z-10 shrink-0">
             {userTranscript && (
-              <div className="px-4 py-3 bg-white/80 border border-slate-200/80 rounded-2xl text-xs flex items-start gap-2.5 shadow-xs">
+              <div
+                key={`u-${userTranscript}`}
+                className="msg-enter glass-sheen px-4 py-3 bg-white/85 border border-slate-200/80 rounded-2xl text-xs flex items-start gap-2.5 shadow-xs"
+              >
                 <span className="font-bold text-[#4F46E5] uppercase tracking-wider text-[10px] shrink-0 pt-0.5 px-2 py-0.5 rounded-full bg-indigo-50">
                   YOU
                 </span>
@@ -1003,37 +1005,16 @@ export default function DukaanSaathiVoicePage() {
               </div>
             )}
 
-            <div className="px-4 py-3.5 bg-gradient-to-r from-white/95 via-indigo-50/55 to-sky-50/75 border border-indigo-200/75 rounded-2xl text-xs flex items-start gap-3 shadow-sm">
+            <div
+              key={`a-${dukaandaarReply}`}
+              className="msg-enter glass-sheen px-4 py-3.5 bg-gradient-to-r from-white/95 via-indigo-50/55 to-sky-50/75 border border-indigo-200/75 rounded-2xl text-xs flex items-start gap-3 shadow-sm"
+            >
               <span className="font-bold text-white uppercase tracking-wider text-[10px] shrink-0 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-[#2563EB] to-[#4F46E5]">
                 DUKAANDAAR
               </span>
               <p className="text-[#13121E] font-medium leading-relaxed">
                 {dukaandaarReply}
               </p>
-            </div>
-          </div>
-
-          {/* Quick Scenarios */}
-          <div className="w-full max-w-xl space-y-2 mt-1 z-10 shrink-0">
-            <div className="flex items-center justify-between text-[11px] text-slate-500 uppercase tracking-wider font-semibold px-1">
-              <span>Quick Voice Scenarios</span>
-              <span>1-Click Test</span>
-            </div>
-            <div className="grid grid-cols-2 gap-2.5">
-              {TEST_SCENARIOS.map((sc, idx) => (
-                <button
-                  key={idx}
-                  onClick={() => sendVoiceMessage(sc.speech)}
-                  className="p-3 rounded-2xl bg-white/75 hover:bg-white border border-slate-200/80 hover:border-indigo-300/80 text-left transition-all hover-lift group"
-                >
-                  <div className="text-[11px] font-bold text-[#2563EB] group-hover:text-[#4F46E5]">
-                    {sc.title}
-                  </div>
-                  <div className="text-[11px] text-[#4B526E] truncate mt-0.5 font-medium">
-                    &ldquo;{sc.speech}&rdquo;
-                  </div>
-                </button>
-              ))}
             </div>
           </div>
 
@@ -1080,13 +1061,16 @@ export default function DukaanSaathiVoicePage() {
                   </p>
                 </div>
               </div>
-              <span className="text-xs px-3 py-1 rounded-full bg-indigo-50 text-[#4F46E5] font-mono font-bold border border-indigo-200/75">
+              <span
+                key={`cnt-${cart.length}`}
+                className="num-pop text-xs px-3 py-1 rounded-full bg-indigo-50 text-[#4F46E5] font-mono font-bold border border-indigo-200/75"
+              >
                 {cart.length} {cart.length === 1 ? "item" : "items"}
               </span>
             </div>
 
             {/* Crafted Anatomy-Asset Isometric Counter Terminal */}
-            <div className="mt-3.5 p-3 rounded-2xl bg-gradient-to-br from-white/90 via-indigo-50/40 to-sky-50/60 border border-indigo-100/90 flex items-center gap-3.5 shadow-xs shrink-0">
+            <div className="glass-sheen hover-lift mt-3.5 p-3 rounded-2xl bg-gradient-to-br from-white/90 via-indigo-50/40 to-sky-50/60 border border-indigo-100/90 flex items-center gap-3.5 shadow-xs shrink-0">
               <div className="w-18 h-18 shrink-0 rounded-xl bg-[#FAFBFD] p-1 border border-slate-200/80 shadow-xs flex items-center justify-center">
                 <img
                   src="/assets/kirana-soundbox.svg"
@@ -1132,8 +1116,8 @@ export default function DukaanSaathiVoicePage() {
               ) : (
                 cart.map((item, idx) => (
                   <div
-                    key={idx}
-                    className="p-3 bg-white/80 hover:bg-white border border-slate-200/80 hover:border-indigo-300/70 rounded-2xl flex items-center justify-between transition-all shadow-xs"
+                    key={item.name}
+                    className="cart-item-in glass-sheen p-3 bg-white/80 hover:bg-white border border-slate-200/80 hover:border-indigo-300/70 rounded-2xl flex items-center justify-between transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md shadow-xs"
                   >
                     <div className="flex-1 min-w-0 pr-3">
                       <div className="text-xs font-bold text-[#13121E] truncate">
@@ -1148,16 +1132,19 @@ export default function DukaanSaathiVoicePage() {
                       <div className="flex items-center gap-1 bg-slate-100/90 rounded-full p-0.5 border border-slate-200/90">
                         <button
                           onClick={() => updateItemQty(idx, -1)}
-                          className="p-1 rounded-full text-slate-600 hover:bg-white hover:text-[#13121E] transition-colors cursor-pointer"
+                          className="p-1 rounded-full text-slate-600 hover:bg-white hover:text-[#13121E] active:scale-85 transition-all cursor-pointer"
                         >
                           <Minus className="w-3 h-3" />
                         </button>
-                        <span className="w-6 text-center text-xs font-bold tabular-nums text-[#13121E]">
+                        <span
+                          key={`${item.name}-${item.qty}`}
+                          className="num-pop w-6 text-center text-xs font-bold tabular-nums text-[#13121E]"
+                        >
                           {item.qty}
                         </span>
                         <button
                           onClick={() => updateItemQty(idx, 1)}
-                          className="p-1 rounded-full text-slate-600 hover:bg-white hover:text-[#13121E] transition-colors cursor-pointer"
+                          className="p-1 rounded-full text-slate-600 hover:bg-white hover:text-[#13121E] active:scale-85 transition-all cursor-pointer"
                         >
                           <Plus className="w-3 h-3" />
                         </button>
@@ -1169,7 +1156,7 @@ export default function DukaanSaathiVoicePage() {
 
                       <button
                         onClick={() => removeItem(idx)}
-                        className="text-slate-400 hover:text-rose-500 transition-colors p-1 rounded-full hover:bg-rose-50 cursor-pointer"
+                        className="text-slate-400 hover:text-rose-500 hover:rotate-6 active:scale-85 transition-all p-1 rounded-full hover:bg-rose-50 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -1200,7 +1187,10 @@ export default function DukaanSaathiVoicePage() {
                 <span className="text-sm font-bold text-[#13121E]">
                   Total Payable
                 </span>
-                <span className="text-xl font-extrabold text-[#2563EB] tabular-nums">
+                <span
+                  key={`tot-${cartTotal.toFixed(2)}`}
+                  className="num-pop text-xl font-extrabold text-[#2563EB] tabular-nums"
+                >
                   ₹{cartTotal.toFixed(2)}
                 </span>
               </div>
