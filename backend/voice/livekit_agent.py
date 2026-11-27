@@ -2,7 +2,7 @@
 LiveKit Real-Time Voice Agent Worker for Dukaan Saathi.
 Replaces brittle browser WebSpeech + raw WebSocket hacks with full-duplex WebRTC:
 - Silero Neural VAD (real noise gating + instant barge-in / interruption)
-- Sarvam AI Saarika v2 STT (if SARVAM_API_KEY set) or local faster-whisper small on Apple Metal MPS / CPU int8 (no Groq)
+- Sarvam AI Saarika v2.5 STT (if SARVAM_API_KEY set) or local faster-whisper small on Apple Metal MPS / CPU int8 (no Groq)
 - NVIDIA NIM Nemotron (no-think fast mode) with native @function_tool DB actions
 - Hybrid Kokoro-82M Local (Hindi/English) + Sarvam/Edge Neural (regional Indic) TTS
 - Real-time LiveKit Data Channel sync for Cart, Smart Substitutes, Khata & GeneratingOrb state
@@ -142,14 +142,17 @@ class DukaanIndicSTT(stt.STT):
         sarvam_lang = REC_LANG_MAP.get(lang_code, "hi-IN")
         try:
             async with httpx.AsyncClient(timeout=6.0) as client:
-                resp = await client.post(
-                    "https://api.sarvam.ai/speech-to-text",
-                    headers={"api-subscription-key": api_key},
-                    files={"file": ("speech.wav", wav_bytes, "audio/wav")},
-                    data={"model": "saarika:v2", "language_code": sarvam_lang},
-                )
-                if resp.status_code == 200:
-                    return (resp.json().get("transcript") or "").strip()
+                for model_name in ("saarika:v2.5", "saaras:v3"):
+                    resp = await client.post(
+                        "https://api.sarvam.ai/speech-to-text",
+                        headers={"api-subscription-key": api_key},
+                        files={"file": ("speech.wav", wav_bytes, "audio/wav")},
+                        data={"model": model_name, "language_code": sarvam_lang},
+                    )
+                    if resp.status_code == 200:
+                        transcript = (resp.json().get("transcript") or "").strip()
+                        if transcript:
+                            return transcript
         except Exception:
             pass
         return None

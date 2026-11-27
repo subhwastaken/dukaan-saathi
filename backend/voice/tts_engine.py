@@ -123,7 +123,7 @@ async def _synthesize_sarvam(text: str, lang: str) -> Optional[Tuple[bytes, str]
     if not api_key or not target_lang:
         return None
 
-    async with httpx.AsyncClient(timeout=6.0) as client:
+    async with httpx.AsyncClient(timeout=8.0) as client:
         resp = await client.post(
             "https://api.sarvam.ai/text-to-speech",
             headers={
@@ -133,16 +133,16 @@ async def _synthesize_sarvam(text: str, lang: str) -> Optional[Tuple[bytes, str]
             json={
                 "inputs": [text[:500]],
                 "target_language_code": target_lang,
-                "speaker": "abhilash",
-                "model": "bulbul:v2",
+                "speaker": "shubh",
+                "model": "bulbul:v3",
                 "pace": 1.05,
-                "enable_preprocessing": True,
+                "speech_sample_rate": 24000,
             },
         )
         if resp.status_code == 200:
             audios = resp.json().get("audios") or []
             if audios:
-                return base64.b64decode(audios[0]), f"Sarvam-Bulbul-{target_lang}"
+                return base64.b64decode(audios[0]), f"Sarvam-Bulbul-v3-{target_lang}"
     return None
 
 
@@ -162,21 +162,21 @@ async def synthesize_speech(text: str, lang: str = "hi") -> Tuple[bytes, str, st
 
     result: Optional[Tuple[bytes, str, str]] = None
 
-    # 1. Local Kokoro-82M ONNX (OGG/Vorbis ~25KB vs 650KB WAV)
-    if lang_code in ("hi", "en"):
-        try:
-            res = await asyncio.to_thread(_synthesize_kokoro_sync, clean_text, lang_code)
-            if res and len(res[0]) > 0:
-                result = (res[0], "audio/ogg", res[1])
-        except Exception:
-            pass
-
-    # 2. Sarvam AI Bulbul v2 for regional Indian languages (when SARVAM_API_KEY is set)
-    if result is None:
+    # 1. Sarvam AI Bulbul v3 (primary when SARVAM_API_KEY is set — natural 24kHz Indian voices across all 10 languages)
+    if (settings.SARVAM_API_KEY or "").strip():
         try:
             sarvam_res = await _synthesize_sarvam(clean_text, lang_code)
             if sarvam_res and len(sarvam_res[0]) > 0:
                 result = (sarvam_res[0], "audio/wav", sarvam_res[1])
+        except Exception:
+            pass
+
+    # 2. Local Kokoro-82M ONNX fallback for Hindi & English (100% offline, OGG/Vorbis)
+    if result is None and lang_code in ("hi", "en"):
+        try:
+            res = await asyncio.to_thread(_synthesize_kokoro_sync, clean_text, lang_code)
+            if res and len(res[0]) > 0:
+                result = (res[0], "audio/ogg", res[1])
         except Exception:
             pass
 
