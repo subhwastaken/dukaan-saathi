@@ -148,8 +148,16 @@ export default function DukaanSaathiVoicePage() {
         ws.onmessage = (event) => {
           try {
             const res = JSON.parse(event.data);
-            if (res.type === "turn_response" && res.data) {
-              handleIncomingTurnData(res.data);
+            if (res.type === "turn_text" && res.data) {
+              // Instant cart, subtitle & action update while audio finishes synthesizing
+              handleIncomingTurnData(res.data, false);
+            } else if (res.type === "turn_audio" && res.audio_b64) {
+              playDukaandaarVoice(res.text || "", undefined, {
+                b64: res.audio_b64,
+                mime: res.audio_mime || "audio/wav",
+              });
+            } else if (res.type === "turn_response" && res.data) {
+              handleIncomingTurnData(res.data, true);
             }
           } catch (e) {
             console.error("WS parse error:", e);
@@ -214,7 +222,7 @@ export default function DukaanSaathiVoicePage() {
     setVoiceState(isSessionActive ? "listening" : "idle");
   };
 
-  const handleIncomingTurnData = (data: any) => {
+  const handleIncomingTurnData = (data: any, autoPlayAudio = true) => {
     const reply = data.dukaandaar_spoken_reply || "जी भैया, लिख लिया है।";
     setDukaandaarReply(reply);
     setHistory((prev) => [...prev, { role: "dukaandaar", text: reply }]);
@@ -249,11 +257,13 @@ export default function DukaanSaathiVoicePage() {
       setTimeout(() => setKhataNotification(null), 5000);
     }
 
-    const inlineAudio =
-      data.audio_b64 && data.audio_mime
-        ? { b64: data.audio_b64, mime: data.audio_mime }
-        : undefined;
-    playDukaandaarVoice(reply, undefined, inlineAudio);
+    if (autoPlayAudio) {
+      const inlineAudio =
+        data.audio_b64 && data.audio_mime
+          ? { b64: data.audio_b64, mime: data.audio_mime }
+          : undefined;
+      playDukaandaarVoice(reply, undefined, inlineAudio);
+    }
   };
 
   const startContinuousRecognition = () => {

@@ -67,15 +67,15 @@ INDIC_NEURAL_VOICES = {
 }
 
 LANGUAGE_INSTRUCTIONS = {
-    "hi": "Speak in natural, colloquial Hindi / Hinglish ('Bhaiya', 'Haanji', 'Bilkul', 'De doon?').",
-    "en": "Speak in natural, colloquial Indian English with authentic Indian shopkeeper cadence ('Yes bhaiya', 'Sure', 'Shall I pack that for you?').",
-    "kn": "Speak in natural, colloquial Kannada ('Banni sir', 'Thagoli', 'Bere enu beku?'). Keep an authentic Bengaluru shopkeeper persona.",
-    "ta": "Speak in natural, colloquial Tamil ('Vanakkam aiya', 'Idhu nalla irukku', 'Potralama?').",
-    "te": "Speak in natural, colloquial Telugu ('Namaskaram andi', 'Idi teesukondi', 'Inkem kavali?').",
-    "bn": "Speak in natural, colloquial Bengali ('Dada', 'Eita bhalo', 'Diye debo?').",
-    "mr": "Speak in natural, colloquial Marathi ('Namaskar bhau', 'He changla ahe', 'Deu ka?').",
-    "gu": "Speak in natural, colloquial Gujarati ('Kem chho bhai', 'Aapideu?').",
-    "ml": "Speak in natural, colloquial Malayalam ('Namaskaram chetta', 'Ithu nallathanu').",
+    "hi": "Reply ONLY in pure Devanagari Hindi script (never Romanized Hinglish). Example: 'भैया सफोला खत्म है, फॉर्च्यून तेल दे दूं? ₹30 सस्ता है।' Keep it natural and colloquial.",
+    "en": "Speak in crisp, friendly Indian English ('Saffola oil is out, bhaiya. Want Fortune? ₹30 cheaper.').",
+    "kn": "Speak ONLY in natural colloquial Kannada script ('ಸರ್, ಸಫೋಲಾ ಮುಗಿದಿದೆ, ಫಾರ್ಚೂನ್ ಕೊಡಲಾ?').",
+    "ta": "Speak ONLY in natural colloquial Tamil script ('ஐயா, சஃபோலா இல்லை, பார்ச்சூன் கொடுக்கட்டுமா?').",
+    "te": "Speak ONLY in natural colloquial Telugu script ('అండీ, సఫోలా అయిపోయింది, ఫార్చూన్ ఇవ్వమంటారా?').",
+    "bn": "Speak ONLY in natural colloquial Bengali script ('দাদা, সাফোলা শেষ, ফরচুন দেব?').",
+    "mr": "Speak ONLY in natural colloquial Marathi script ('भाऊ, सफोला संपलंय, फॉर्च्यून देऊ का?').",
+    "gu": "Speak ONLY in natural colloquial Gujarati script ('ભાઈ, સફોલા ખલાસ છે, ફોર્ચ્યુન આપું?').",
+    "ml": "Speak ONLY in natural colloquial Malayalam script ('ചേട്ടാ, സഫോള തീർന്നു, ഫോർച്യൂൺ തരട്ടെ?').",
 }
 
 DUKAANDAAR_SYSTEM_PROMPT = """
@@ -101,15 +101,15 @@ CUSTOMER PROFILE:
 - Available Credit Headroom: ₹{credit_headroom:.2f}
 
 BEHAVIOR RULES:
-1. Follow the LANGUAGE INSTRUCTION above.
-2. KEEP SPOKEN REPLIES SHORT (15-25 words max) so it sounds like real-time voice chat, not a lecture!
+1. Follow the LANGUAGE INSTRUCTION above strictly.
+2. ULTRA-SHORT REALTIME VOICE: Maximum 10 to 16 words (1 crisp sentence)! Never give long explanations.
 3. SMART SUBSTITUTION:
-   If the customer asks for an out-of-stock item (like Saffola oil), immediately state it is finished, recommend the in-stock alternative, mention the exact price difference ("₹30 sasta hai"), praise the quality ("ye bhi bohot accha hai"), and ask "wo de doon?".
+   If out of stock (e.g. Saffola oil), say it is out, recommend Fortune Sunflower Oil (₹30 cheaper, good quality), and ask if they want it.
 4. ADDING ITEMS:
-   When confirming items, specify the quantity, add to cart, and mention running total.
+   Add confirmed items to updated_cart and state the running total briefly.
 5. CHECKOUT / KHATA / UPI:
-   - If they say "khate mein likh do": check their headroom. If within limit, say "Khate mein likh diya hai, naya balance ₹X hai."
-   - If they say "online / UPI pay karunga": confirm and say "QR code screen par bhej diya hai, scan karke pay kar dijiye."
+   - "khate mein likh do": check headroom; if OK, set khata_approved=true and confirm new balance briefly.
+   - "online / UPI": set razorpay_requested=true and say QR is on screen.
 
 OUTPUT FORMAT (STRICT JSON ONLY):
 {{
@@ -274,18 +274,6 @@ async def process_dukaandaar_turn(
                 "razorpay_requested": False
             }
 
-    # Synthesize speech inline so frontend plays immediately without a second HTTP round-trip
-    spoken = parsed_response.get("dukaandaar_spoken_reply", "")
-    if spoken:
-        try:
-            audio_bytes, media_type, engine = await synthesize_speech(spoken, language)
-            if audio_bytes:
-                parsed_response["audio_b64"] = base64.b64encode(audio_bytes).decode("ascii")
-                parsed_response["audio_mime"] = media_type
-                parsed_response["tts_engine"] = engine
-        except Exception:
-            pass
-
     return parsed_response
 
 @router.post("/dukaandaar-chat")
@@ -293,8 +281,8 @@ async def chat_with_dukaandaar(
     req: ConversationalTurnRequest,
     session: AsyncSession = Depends(get_db)
 ):
-    """HTTP REST endpoint for conversational voice turn."""
-    return await process_dukaandaar_turn(
+    """HTTP REST endpoint for conversational voice turn (includes inline audio)."""
+    result = await process_dukaandaar_turn(
         session=session,
         message=req.message,
         history=req.history,
@@ -302,12 +290,24 @@ async def chat_with_dukaandaar(
         customer_id=req.customer_id or 1,
         language=req.language or "hi"
     )
+    spoken = result.get("dukaandaar_spoken_reply", "")
+    if spoken:
+        try:
+            audio_bytes, media_type, engine = await synthesize_speech(spoken, req.language or "hi")
+            if audio_bytes:
+                result["audio_b64"] = base64.b64encode(audio_bytes).decode("ascii")
+                result["audio_mime"] = media_type
+                result["tts_engine"] = engine
+        except Exception:
+            pass
+    return result
 
 @router.websocket("/ws")
 async def voice_websocket_endpoint(websocket: WebSocket):
     """
-    Continuous real-time bidirectional WebSocket stream for ChatGPT Voice Mode.
-    Provides sub-50ms round-trip latency.
+    Two-stage streaming WebSocket for real-time voice:
+    1. Immediately pushes text + cart/khata updates (~0.4-0.6s).
+    2. Streams synthesized neural audio chunk right after without a second HTTP round-trip.
     """
     await websocket.accept()
     async with AsyncSessionLocal() as session:
@@ -315,18 +315,36 @@ async def voice_websocket_endpoint(websocket: WebSocket):
             try:
                 data = await websocket.receive_text()
                 payload = json.loads(data)
+                lang = payload.get("language", "hi")
                 result = await process_dukaandaar_turn(
                     session=session,
                     message=payload.get("message", ""),
                     history=payload.get("history", []),
                     cart=payload.get("cart", []),
                     customer_id=payload.get("customer_id", 1),
-                    language=payload.get("language", "hi")
+                    language=lang
                 )
+                # Stage 1: Instant UI / cart / subtitle update
                 await websocket.send_text(json.dumps({
-                    "type": "turn_response",
+                    "type": "turn_text",
                     "data": result
                 }))
+
+                # Stage 2: Synthesize and push audio directly over the same open socket
+                spoken = result.get("dukaandaar_spoken_reply", "")
+                if spoken:
+                    try:
+                        audio_bytes, media_type, engine = await synthesize_speech(spoken, lang)
+                        if audio_bytes:
+                            await websocket.send_text(json.dumps({
+                                "type": "turn_audio",
+                                "audio_b64": base64.b64encode(audio_bytes).decode("ascii"),
+                                "audio_mime": media_type,
+                                "tts_engine": engine,
+                                "text": spoken
+                            }))
+                    except Exception:
+                        pass
             except WebSocketDisconnect:
                 break
             except Exception as e:
