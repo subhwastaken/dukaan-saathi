@@ -374,10 +374,26 @@ export default function DukaanSaathiVoicePage() {
         }
       });
 
+      let agentReady = false;
+      const markAgentReady = () => {
+        if (!agentReady) {
+          agentReady = true;
+          setIsConnecting(false);
+          setTaskLabel("Thinking");
+          setVoiceState("listening");
+        }
+      };
+
       room.on(RoomEvent.DataReceived, (bytes: Uint8Array) => {
         try {
           const msg = JSON.parse(new TextDecoder().decode(bytes));
-          if (msg.type === "agent_state") {
+          if (msg.type === "agent_ready") {
+            markAgentReady();
+          } else if (msg.type === "agent_state") {
+            if (!agentReady) {
+              agentReady = true;
+              setIsConnecting(false);
+            }
             const st = String(msg.state || "");
             if (st.includes("speak")) {
               setVoiceState("speaking");
@@ -475,16 +491,19 @@ export default function DukaanSaathiVoicePage() {
       await room.localParticipant.setMicrophoneEnabled(true);
       roomRef.current = room;
       setIsLiveKitConnected(true);
-      setTaskLabel("Thinking");
-      setVoiceState("listening");
+      // Stay in "Connecting" state until the prewarmed voice agent joins and sends `agent_ready`
+      setTimeout(() => {
+        if (!agentReady && roomRef.current === room) {
+          markAgentReady();
+        }
+      }, 10000);
     } catch (err) {
       console.error("LiveKit connect error:", err);
       setKhataNotification(
-        "LiveKit server not reachable. Make sure livekit-server & livekit_agent are running."
+        "Voice server not reachable. Make sure the LiveKit server & voice worker are running."
       );
       setTimeout(() => setKhataNotification(null), 5000);
       setVoiceState("idle");
-    } finally {
       setIsConnecting(false);
     }
   };

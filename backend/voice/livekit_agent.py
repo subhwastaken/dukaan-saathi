@@ -27,6 +27,7 @@ from livekit.agents import (
     Agent,
     AgentSession,
     JobContext,
+    JobProcess,
     RunContext,
     WorkerOptions,
     cli,
@@ -835,14 +836,19 @@ async def _build_system_instructions(
     )
 
 
-async def entrypoint(ctx: JobContext):
-    await init_db()
-    async with AsyncSessionLocal() as session:
-        await seed_database(session)
-    asyncio.create_task(asyncio.to_thread(warmup_tts))
+def prewarm(proc: JobProcess):
+    """Pre-load Silero VAD (and local models only if USE_SARVAM=False) in an idle worker process for instant join."""
+    proc.userdata["vad"] = silero.VAD.load()
     if not settings.USE_SARVAM:
-        asyncio.create_task(asyncio.to_thread(_get_whisper))
+        try:
+            warmup_tts()
+            _get_whisper()
+        except Exception:
+            pass
 
+
+async def entrypoint(ctx: JobContext):
+    # Connect to the room FIRST so LiveKit links audio immediately instead of waiting on DB
     await ctx.connect()
     participant = await ctx.wait_for_participant()
 
@@ -886,11 +892,21 @@ async def entrypoint(ctx: JobContext):
     async def _on_lang_detected(short_code: str):
         await publish_ui({"type": "language_detected", "language": short_code})
 
-    instructions = await _build_system_instructions(
-        state_ref["customer_id"],
-        state_ref["language"],
-        customer_confirmed=state_ref["customer_confirmed"],
-    )
+    try:
+        instructions = await _build_system_instructions(
+            state_ref["customer_id"],
+            state_ref["language"],
+            customer_confirmed=state_ref["customer_confirmed"],
+        )
+    except Exception:
+        await init_db()
+        async with AsyncSessionLocal() as session:
+            await seed_database(session)
+        instructions = await _build_system_instructions(
+            state_ref["customer_id"],
+            state_ref["language"],
+            customer_confirmed=state_ref["customer_confirmed"],
+        )
 
     # STT: Sarvam Saaras v3 (codemix) with Saarika v2.5 fallback -> Local faster-whisper small on Metal MPS
     stt_plugin = DukaanIndicSTT(state_ref, on_language_detected=_on_lang_detected)
@@ -904,11 +920,13 @@ async def entrypoint(ctx: JobContext):
         extra_body={"chat_template_kwargs": {"enable_thinking": False}},
     )
 
+    vad_model = ctx.proc.userdata.get("vad") or silero.VAD.load()
     session = AgentSession(
-        vad=silero.VAD.load(),
+        vad=vad_model,
         stt=stt_plugin,
         llm=llm_plugin,
         tts=DukaanHybridTTS(state_ref),
+        turn_detection="vad",
         allow_interruptions=True,
         min_endpointing_delay=0.55,
         preemptive_generation=True,
@@ -977,10 +995,11 @@ async def entrypoint(ctx: JobContext):
             )
 
     await session.start(agent=agent, room=ctx.room)
+    await publish_ui({"type": "agent_ready"})
 
 
 if __name__ == "__main__":
     os.environ.setdefault("LIVEKIT_URL", settings.LIVEKIT_URL)
     os.environ.setdefault("LIVEKIT_API_KEY", settings.LIVEKIT_API_KEY)
     os.environ.setdefault("LIVEKIT_API_SECRET", settings.LIVEKIT_API_SECRET)
-    cli.run_app(WorkerOptions(entrypoint_fnc=entrypoint))
+    cli.run_app(WorkerOptions(entrypoint_fnc=entrypoint, prewarm_fnc=prewarm, num_idle_processes=1))
