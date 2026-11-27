@@ -2,11 +2,22 @@
 
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
-import { 
-  ArrowLeft, Check, X, Volume2, VolumeX, Mic, RefreshCw, Send,
-  AlertTriangle, ShieldCheck, DollarSign, Users, Package, Activity,
-  Sparkles, ExternalLink, Copy
-} from "lucide-react";
+import {
+  ArrowLeft,
+  Check,
+  X,
+  SpeakerHigh,
+  SpeakerSlash,
+  MicrophoneStage,
+  ArrowsClockwise,
+  PaperPlaneTilt,
+  WarningDiamond,
+  ShieldCheck,
+  CurrencyInr,
+  Pulse,
+  Sparkle,
+  Copy,
+} from "@phosphor-icons/react";
 import { ShinyButton } from "@/components/ui/shiny-button";
 
 interface OrderItem {
@@ -242,7 +253,7 @@ export default function VendorDashboard() {
                   : "border-slate-200/90 bg-white/80 text-slate-500 hover:text-slate-700"
               }`}
             >
-              {soundboxEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+              {soundboxEnabled ? <SpeakerHigh weight="duotone" className="w-4 h-4" /> : <SpeakerSlash weight="duotone" className="w-4 h-4" />}
               Soundbox Speaker: {soundboxEnabled ? "ON" : "OFF"}
             </button>
 
@@ -251,7 +262,7 @@ export default function VendorDashboard() {
               className="w-9 h-9 rounded-full border border-slate-200/80 bg-white/80 text-slate-600 hover:text-[#4F46E5] hover:border-indigo-200 hover:bg-white shadow-xs flex items-center justify-center transition-all"
               title="Refresh"
             >
-              <RefreshCw className="w-4 h-4" />
+              <ArrowsClockwise weight="duotone" className="w-4 h-4" />
             </button>
           </div>
         </div>
@@ -265,7 +276,7 @@ export default function VendorDashboard() {
             <div className="flex items-center justify-between text-xs font-medium text-slate-600 mb-3">
               <span>Pending Approvals</span>
               <span className="w-8 h-8 rounded-2xl bg-orange-500/10 border border-orange-500/20 flex items-center justify-center text-[#F97316]">
-                <AlertTriangle className="w-4 h-4" />
+                <WarningDiamond weight="duotone" className="w-4 h-4" />
               </span>
             </div>
             <div className="text-2xl font-bold text-[#13121E] tabular-nums tracking-tight">{pendingCount} orders</div>
@@ -276,7 +287,7 @@ export default function VendorDashboard() {
             <div className="flex items-center justify-between text-xs font-medium text-slate-600 mb-3">
               <span>Total Outstanding Udhaar</span>
               <span className="w-8 h-8 rounded-2xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center text-rose-600">
-                <DollarSign className="w-4 h-4" />
+                <CurrencyInr weight="duotone" className="w-4 h-4" />
               </span>
             </div>
             <div className="text-2xl font-bold text-rose-600 tabular-nums tracking-tight">₹{totalUdhaar.toFixed(2)}</div>
@@ -287,7 +298,7 @@ export default function VendorDashboard() {
             <div className="flex items-center justify-between text-xs font-medium text-slate-600 mb-3">
               <span>Today&apos;s Razorpay UPI</span>
               <span className="w-8 h-8 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-[#059669]">
-                <ShieldCheck className="w-4 h-4" />
+                <ShieldCheck weight="duotone" className="w-4 h-4" />
               </span>
             </div>
             <div className="text-2xl font-bold text-[#059669] tabular-nums tracking-tight">₹{todayRazorpay.toFixed(2)}</div>
@@ -298,7 +309,7 @@ export default function VendorDashboard() {
             <div className="flex items-center justify-between text-xs font-medium text-slate-600 mb-3">
               <span>BAND Multi-Agent Bus</span>
               <span className="w-8 h-8 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-[#4F46E5]">
-                <Activity className="w-4 h-4" />
+                <Pulse weight="duotone" className="w-4 h-4" />
               </span>
             </div>
             <div className="text-2xl font-bold text-[#13121E] tabular-nums tracking-tight">3 Active Peers</div>
@@ -310,7 +321,7 @@ export default function VendorDashboard() {
         <div className="p-4 rounded-[24px] bg-white/80 backdrop-blur-md border border-white/90 shadow-[0_12px_36px_-12px_rgba(30,32,51,0.08)] flex flex-col md:flex-row items-center justify-between gap-3.5">
           <div className="flex items-center gap-3 w-full md:w-auto flex-1">
             <div className="h-10 w-10 rounded-full bg-gradient-to-br from-[#4F46E5] to-[#2563EB] flex items-center justify-center text-white shadow-[0_6px_16px_-4px_rgba(79,70,229,0.45)] flex-shrink-0">
-              <Mic className="w-4 h-4" />
+              <MicrophoneStage weight="duotone" className="w-4 h-4" />
             </div>
             <div className="flex-1 max-w-xl">
               <input
@@ -339,7 +350,7 @@ export default function VendorDashboard() {
               onClick={handleTriggerVoiceSimulation}
               disabled={isSimulating}
             >
-              <Send className="w-3.5 h-3.5 text-indigo-300" />
+              <PaperPlaneTilt weight="duotone" className="w-3.5 h-3.5 text-indigo-300" />
               <span>{isSimulating ? "Negotiating..." : "Simulate Spoken Voice Note"}</span>
             </ShinyButton>
           </div>
@@ -633,7 +644,7 @@ export default function VendorDashboard() {
               <div className="p-5 border-t border-slate-200/80 bg-gradient-to-r from-indigo-50/70 via-white/85 to-orange-50/60 space-y-2.5">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-semibold text-[#4F46E5] flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-[#F97316]" />
+                    <Sparkle weight="duotone" className="w-4 h-4 text-[#F97316]" />
                     Vendor-Approved Polite Diwali Reminder Draft:
                   </span>
                   <button
