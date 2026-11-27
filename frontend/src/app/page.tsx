@@ -38,7 +38,6 @@ import {
   BloopPaletteName,
 } from "@/components/ui/orb-bloop-utils/palettes";
 import { ShinyButton } from "@/components/ui/shiny-button";
-import DukaanSaathiLogo from "@/components/ui/dukaan-saathi-logo";
 
 interface CartItem {
   name: string;
@@ -102,7 +101,7 @@ const formatDetectedLanguage = (code: string): string => {
 };
 
 const INITIAL_GREETING =
-  "Hi! I'm Raju. Tap the orb and tell me what groceries you need — in English, Hindi, or any Indian language.";
+  "Welcome! Tap the orb and tell me what groceries you need — in English, Hindi, or any Indian language.";
 
 export default function DukaanSaathiVoicePage() {
   const [selectedLanguage, setSelectedLanguage] = useState("auto");
