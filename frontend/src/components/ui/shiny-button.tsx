@@ -98,7 +98,7 @@ export function ShinyButton({
       className={cn(
         "shiny-cta",
         SIZE_CLASSES[size],
-        disabled && "opacity-45 pointer-events-none",
+        disabled && "opacity-65 pointer-events-none",
         className
       )}
     >

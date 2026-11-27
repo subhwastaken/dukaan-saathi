@@ -37,7 +37,6 @@ import {
   BloopPaletteName,
 } from "@/components/ui/orb-bloop-utils/palettes";
 import { ShinyButton } from "@/components/ui/shiny-button";
-import { TactileButton } from "@/components/ui/tactile-button";
 
 interface CartItem {
   name: string;
@@ -172,7 +171,7 @@ export default function DukaanSaathiVoicePage() {
           }
         }
       })
-      .catch(() => {});
+      .catch(() => { });
   };
 
   // Hydrate all customer Khata accounts from DB on mount
@@ -242,9 +241,9 @@ export default function DukaanSaathiVoicePage() {
         setCustomer((prev) =>
           prev
             ? {
-                ...prev,
-                currentKhata: info.new_balance ?? prev.currentKhata,
-              }
+              ...prev,
+              currentKhata: info.new_balance ?? prev.currentKhata,
+            }
             : prev
         );
         setKhataNotification(
@@ -253,7 +252,7 @@ export default function DukaanSaathiVoicePage() {
         setTimeout(() => setKhataNotification(null), 6000);
         refreshCustomers();
       }
-    } catch {}
+    } catch { }
     setCart([]);
     publishLiveKitData({ type: "sync_cart", cart: [] });
     publishLiveKitData({ type: "upi_paid", amount: paidTotal });
@@ -277,7 +276,7 @@ export default function DukaanSaathiVoicePage() {
           clearInterval(timer);
           await completeUpiSettlement(razorpayLink.link_id);
         }
-      } catch {}
+      } catch { }
     }, 2000);
     return () => {
       active = false;
@@ -322,7 +321,7 @@ export default function DukaanSaathiVoicePage() {
     if (isLiveKitConnected || roomRef.current) {
       try {
         await roomRef.current?.disconnect();
-      } catch {}
+      } catch { }
       roomRef.current = null;
       setIsLiveKitConnected(false);
       setVoiceState("idle");
@@ -353,7 +352,7 @@ export default function DukaanSaathiVoicePage() {
         if (track.kind === Track.Kind.Audio && audioPlayerRef.current) {
           track.attach(audioPlayerRef.current);
           audioPlayerRef.current.muted = isMuted;
-          audioPlayerRef.current.play().catch(() => {});
+          audioPlayerRef.current.play().catch(() => { });
         }
       });
 
@@ -414,9 +413,9 @@ export default function DukaanSaathiVoicePage() {
             setCustomer((prev) =>
               prev
                 ? {
-                    ...prev,
-                    currentKhata: msg.ledger_update.new_balance,
-                  }
+                  ...prev,
+                  currentKhata: msg.ledger_update.new_balance,
+                }
                 : prev
             );
             refreshCustomers();
@@ -431,7 +430,7 @@ export default function DukaanSaathiVoicePage() {
           } else if (msg.type === "open_razorpay") {
             openRazorpayCheckout(msg.razorpay_link || null);
           }
-        } catch {}
+        } catch { }
       });
 
       room.on(RoomEvent.Disconnected, () => {
@@ -468,8 +467,8 @@ export default function DukaanSaathiVoicePage() {
     const srcUrl = inlineAudio?.b64
       ? `data:${inlineAudio.mime || "audio/ogg"};base64,${inlineAudio.b64}`
       : `${BACKEND_URL}/api/voice/tts?text=${encodeURIComponent(
-          text
-        )}&lang=${langRef.current}`;
+        text
+      )}&lang=${langRef.current}`;
     const el = audioPlayerRef.current;
     if (el) {
       try {
@@ -477,7 +476,7 @@ export default function DukaanSaathiVoicePage() {
         el.src = srcUrl;
         el.load();
         await el.play();
-      } catch {}
+      } catch { }
     }
   };
 
@@ -551,9 +550,9 @@ export default function DukaanSaathiVoicePage() {
           setCustomer((prev) =>
             prev
               ? {
-                  ...prev,
-                  currentKhata: data.ledger_update.new_balance,
-                }
+                ...prev,
+                currentKhata: data.ledger_update.new_balance,
+              }
               : prev
           );
           setKhataNotification(
@@ -581,8 +580,8 @@ export default function DukaanSaathiVoicePage() {
         newQty <= 0
           ? updated.filter((_, i) => i !== index)
           : updated.map((item, i) =>
-              i === index ? { ...item, qty: newQty } : item
-            );
+            i === index ? { ...item, qty: newQty } : item
+          );
       publishLiveKitData({ type: "sync_cart", cart: next });
       return next;
     });
@@ -637,21 +636,19 @@ export default function DukaanSaathiVoicePage() {
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/85 border border-indigo-100/90 shadow-xs">
               <span
-                className={`h-2.5 w-2.5 rounded-full shrink-0 ${
-                  isLiveKitConnected
-                    ? "bg-emerald-500 animate-pulse shadow-[0_0_8px_rgba(16,185,129,0.65)]"
-                    : "bg-[#4F46E5] animate-pulse"
-                }`}
+                className={`h-2.5 w-2.5 rounded-full shrink-0 ${isLiveKitConnected
+                  ? "bg-emerald-500 animate-pulse shadow-[0_0_8px_rgba(16,185,129,0.65)]"
+                  : "bg-[#4F46E5] animate-pulse"
+                  }`}
               />
               <span className="text-sm font-extrabold tracking-tight text-[#13121E]">
                 Dukaan Saathi
               </span>
               <span
-                className={`text-[10px] font-mono uppercase px-2 py-0.5 rounded-full flex items-center gap-1 font-semibold ${
-                  isLiveKitConnected
-                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200/80"
-                    : "bg-indigo-50 text-indigo-700 border border-indigo-200/80"
-                }`}
+                className={`text-[10px] font-mono uppercase px-2 py-0.5 rounded-full flex items-center gap-1 font-semibold ${isLiveKitConnected
+                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200/80"
+                  : "bg-indigo-50 text-indigo-700 border border-indigo-200/80"
+                  }`}
               >
                 <Broadcast weight="duotone" className="w-3.5 h-3.5" />
                 {isLiveKitConnected ? "LiveKit WebRTC" : "Voice Mode"}
@@ -819,15 +816,14 @@ export default function DukaanSaathiVoicePage() {
         <main className="lg:col-span-7 sarvam-glass rounded-[28px] flex flex-col items-center justify-between p-6 relative overflow-y-auto min-h-0">
           {/* Dynamic Soft Aura Behind Orb */}
           <div
-            className={`absolute top-[42%] left-1/2 -translate-x-1/2 -translate-y-1/2 w-[26rem] h-[26rem] rounded-full blur-[110px] pointer-events-none transition-all duration-700 ${
-              voiceState === "listening"
-                ? "bg-sky-300/45 scale-120"
-                : voiceState === "speaking"
-                  ? "bg-indigo-300/45 scale-120"
-                  : voiceState === "thinking"
-                    ? "bg-amber-300/35 scale-110"
-                    : "bg-blue-200/35 scale-100"
-            }`}
+            className={`absolute top-[42%] left-1/2 -translate-x-1/2 -translate-y-1/2 w-[26rem] h-[26rem] rounded-full blur-[110px] pointer-events-none transition-all duration-700 ${voiceState === "listening"
+              ? "bg-sky-300/45 scale-120"
+              : voiceState === "speaking"
+                ? "bg-indigo-300/45 scale-120"
+                : voiceState === "thinking"
+                  ? "bg-amber-300/35 scale-110"
+                  : "bg-blue-200/35 scale-100"
+              }`}
           />
 
           {/* Top Alerts Stack */}
@@ -880,27 +876,24 @@ export default function DukaanSaathiVoicePage() {
               {(voiceState === "listening" || voiceState === "speaking") && (
                 <>
                   <span
-                    className={`orb-ripple pointer-events-none absolute inset-1 rounded-full border-2 ${
-                      voiceState === "listening"
-                        ? "border-sky-400/50"
-                        : "border-indigo-400/55"
-                    }`}
+                    className={`orb-ripple pointer-events-none absolute inset-1 rounded-full border-2 ${voiceState === "listening"
+                      ? "border-sky-400/50"
+                      : "border-indigo-400/55"
+                      }`}
                   />
                   <span
-                    className={`orb-ripple-delay pointer-events-none absolute inset-1 rounded-full border ${
-                      voiceState === "listening"
-                        ? "border-emerald-400/40"
-                        : "border-blue-400/45"
-                    }`}
+                    className={`orb-ripple-delay pointer-events-none absolute inset-1 rounded-full border ${voiceState === "listening"
+                      ? "border-emerald-400/40"
+                      : "border-blue-400/45"
+                      }`}
                   />
                 </>
               )}
               <div
-                className={`absolute inset-0 flex items-center justify-center transition-all duration-300 ${
-                  voiceState === "thinking"
-                    ? "opacity-0 scale-90 pointer-events-none"
-                    : "opacity-100 scale-100"
-                }`}
+                className={`absolute inset-0 flex items-center justify-center transition-all duration-300 ${voiceState === "thinking"
+                  ? "opacity-0 scale-90 pointer-events-none"
+                  : "opacity-100 scale-100"
+                  }`}
               >
                 <OrbBloop
                   size={250}
@@ -924,11 +917,10 @@ export default function DukaanSaathiVoicePage() {
               </div>
 
               <div
-                className={`absolute inset-0 flex items-center justify-center transition-all duration-300 ${
-                  voiceState === "thinking"
-                    ? "opacity-100 scale-100"
-                    : "opacity-0 scale-95 pointer-events-none"
-                }`}
+                className={`absolute inset-0 flex items-center justify-center transition-all duration-300 ${voiceState === "thinking"
+                  ? "opacity-100 scale-100"
+                  : "opacity-0 scale-95 pointer-events-none"
+                  }`}
               >
                 <div className="h-[250px] w-[250px] rounded-full flex items-center justify-center bg-gradient-to-br from-[#1e3a8a]/92 via-[#2563eb]/90 to-[#4f46e5]/88 shadow-[0_20px_50px_-12px_rgba(59,130,246,0.45)] ring-1 ring-white/40">
                   <GeneratingOrb
@@ -961,15 +953,14 @@ export default function DukaanSaathiVoicePage() {
             <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
               <div className="flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/85 border border-slate-200/85 text-xs font-semibold text-[#13121E] shadow-sm backdrop-blur-md">
                 <span
-                  className={`h-2.5 w-2.5 rounded-full shrink-0 ${
-                    voiceState === "listening"
-                      ? "bg-emerald-500 animate-ping"
-                      : voiceState === "speaking"
-                        ? "bg-[#2563EB] animate-bounce"
-                        : voiceState === "thinking"
-                          ? "bg-orange-500 animate-pulse"
-                          : "bg-slate-400"
-                  }`}
+                  className={`h-2.5 w-2.5 rounded-full shrink-0 ${voiceState === "listening"
+                    ? "bg-emerald-500 animate-ping"
+                    : voiceState === "speaking"
+                      ? "bg-[#2563EB] animate-bounce"
+                      : voiceState === "thinking"
+                        ? "bg-orange-500 animate-pulse"
+                        : "bg-slate-400"
+                    }`}
                 />
                 <span>
                   {voiceState === "listening"
@@ -1207,20 +1198,18 @@ export default function DukaanSaathiVoicePage() {
                       {customer.name}&apos;s Khata Usage
                     </span>
                     <span
-                      className={`font-bold tabular-nums shrink-0 ${
-                        isOverLimit ? "text-rose-600" : "text-[#13121E]"
-                      }`}
+                      className={`font-bold tabular-nums shrink-0 ${isOverLimit ? "text-rose-600" : "text-[#13121E]"
+                        }`}
                     >
                       ₹{projectedKhata.toFixed(0)} / ₹{customer.creditLimit}
                     </span>
                   </div>
                   <div className="h-2 w-full bg-slate-200/80 rounded-full overflow-hidden">
                     <div
-                      className={`h-full transition-all duration-500 rounded-full ${
-                        isOverLimit
-                          ? "bg-gradient-to-r from-rose-500 to-red-500"
-                          : "bg-gradient-to-r from-amber-500 to-orange-500"
-                      }`}
+                      className={`h-full transition-all duration-500 rounded-full ${isOverLimit
+                        ? "bg-gradient-to-r from-rose-500 to-red-500"
+                        : "bg-gradient-to-r from-amber-500 to-orange-500"
+                        }`}
                       style={{ width: `${khataRatio}%` }}
                     />
                   </div>
@@ -1233,27 +1222,29 @@ export default function DukaanSaathiVoicePage() {
               )}
             </div>
 
-            {/* Checkout Action Tactile Ceramic-Glass CTAs */}
-            <div className="grid grid-cols-2 gap-3">
-              <TactileButton
-                variant="amber"
+            {/* Checkout Action Shiny CTAs */}
+            <div className="grid grid-cols-2 gap-2.5">
+              <ShinyButton
+                variant="saffron"
+                size="md"
                 disabled={cart.length === 0}
                 onClick={() => sendVoiceMessage("Put this on my Khata")}
                 className="w-full"
               >
-                <Notebook weight="duotone" className="w-4 h-4 text-[#EA580C]" />
+                <Notebook weight="duotone" className="w-4 h-4 text-orange-300" />
                 <span>Add to Khata</span>
-              </TactileButton>
+              </ShinyButton>
 
-              <TactileButton
+              <ShinyButton
                 variant="emerald"
+                size="md"
                 disabled={cart.length === 0}
                 onClick={() => openRazorpayCheckout(null)}
                 className="w-full"
               >
-                <QrCode weight="duotone" className="w-4 h-4 text-emerald-100" />
+                <QrCode weight="duotone" className="w-4 h-4 text-emerald-300" />
                 <span>Pay via UPI QR</span>
-              </TactileButton>
+              </ShinyButton>
             </div>
           </div>
         </aside>
