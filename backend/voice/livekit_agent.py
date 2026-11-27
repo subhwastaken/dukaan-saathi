@@ -323,8 +323,8 @@ class _DukaanTTSStream(tts.ChunkedStream):
                     output_emitter.flush()
                     return
 
-        # When USE_SARVAM=False: stream Microsoft Edge HD Neural for Hindi & regional Indian languages (never Kokoro Hindi)
-        if lang != "en":
+        # When USE_SARVAM=False: use local Piper Hindi (~110ms) & local Kokoro English; Edge only for other regional languages
+        if lang not in ("hi", "en"):
             initialized = False
             try:
                 async for chunk in stream_edge_tts(clean_text, lang):
@@ -348,7 +348,7 @@ class _DukaanTTSStream(tts.ChunkedStream):
         audio_bytes, media_type, _ = await synthesize_speech(clean_text, lang)
         output_emitter.initialize(
             request_id=uuid.uuid4().hex,
-            sample_rate=24000,
+            sample_rate=22050 if media_type == "audio/wav" else 24000,
             num_channels=1,
             mime_type=media_type,
         )

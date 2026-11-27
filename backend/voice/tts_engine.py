@@ -6,6 +6,7 @@ Hybrid Indic Voice Engine for Dukaan Saathi:
 4. Emergency fallback: gTTS.
 """
 import asyncio
+import wave
 from collections import OrderedDict
 from io import BytesIO
 from pathlib import Path
@@ -48,6 +49,8 @@ SARVAM_LANG_MAP = {
 _kokoro_instance = None
 _kokoro_en_voice = None
 _kokoro_load_failed = False
+_piper_hi_voice = None
+_piper_load_failed = False
 _audio_cache: "OrderedDict[Tuple[str, str], Tuple[bytes, str, str]]" = OrderedDict()
 _MAX_CACHE = 64
 _sarvam_client: Optional[httpx.AsyncClient] = None
@@ -102,12 +105,52 @@ def _get_kokoro():
         return None
 
 
+def _get_piper_hindi():
+    global _piper_hi_voice, _piper_load_failed
+    if _piper_hi_voice is not None or _piper_load_failed:
+        return _piper_hi_voice
+    model_path = Path(settings.PIPER_MODEL_DIR) / "hi_IN-rohan-medium.onnx"
+    if not model_path.exists():
+        _piper_load_failed = True
+        return None
+    try:
+        from piper.voice import PiperVoice
+        _piper_hi_voice = PiperVoice.load(str(model_path))
+        return _piper_hi_voice
+    except Exception:
+        _piper_load_failed = True
+        return None
+
+
+def _synthesize_piper_hindi_sync(text: str) -> Optional[Tuple[bytes, str]]:
+    voice = _get_piper_hindi()
+    if voice is None:
+        return None
+    chunks = list(voice.synthesize(text))
+    if not chunks:
+        return None
+    buf = BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(chunks[0].sample_channels)
+        wf.setsampwidth(chunks[0].sample_width)
+        wf.setframerate(chunks[0].sample_rate)
+        for c in chunks:
+            wf.writeframes(c.audio_int16_bytes)
+    return buf.getvalue(), "Piper-Local-hi_IN-rohan"
+
+
 def warmup_tts():
-    """Pre-load and warm Kokoro ONNX at FastAPI startup so turn #1 has zero load stall."""
+    """Pre-load local Kokoro (English) & Piper (Hindi) ONNX models so turn #1 has zero load stall."""
     kokoro = _get_kokoro()
     if kokoro is not None:
         try:
-            kokoro.create("जी", voice="hm_omega", speed=1.06, lang="hi")
+            kokoro.create("Hi", voice=_kokoro_en_voice or "bm_george", speed=1.06, lang="en-gb")
+        except Exception:
+            pass
+    piper_hi = _get_piper_hindi()
+    if piper_hi is not None:
+        try:
+            list(piper_hi.synthesize("जी"))
         except Exception:
             pass
 
@@ -243,7 +286,16 @@ async def synthesize_speech(text: str, lang: str = "hi") -> Tuple[bytes, str, st
         except Exception:
             pass
 
-    # 2. Local Kokoro-82M ONNX for English ONLY (never use Kokoro for Hindi; Edge Neural Hindi sounds much better)
+    # 2. Local Piper ONNX for Hindi (60MB, ~110ms, 100% offline Indian male voice — replaces Kokoro Hindi & Edge)
+    if result is None and lang_code == "hi":
+        try:
+            res = await asyncio.to_thread(_synthesize_piper_hindi_sync, clean_text)
+            if res and len(res[0]) > 0:
+                result = (res[0], "audio/wav", res[1])
+        except Exception:
+            pass
+
+    # 3. Local Kokoro-82M ONNX for English (100% offline, OGG/Vorbis)
     if result is None and lang_code == "en":
         try:
             res = await asyncio.to_thread(_synthesize_kokoro_sync, clean_text, lang_code)
@@ -252,7 +304,7 @@ async def synthesize_speech(text: str, lang: str = "hi") -> Tuple[bytes, str, st
         except Exception:
             pass
 
-    # 3. Microsoft Edge HD Neural (primary for Hindi + all regional Indian languages when USE_SARVAM=false)
+    # 4. Microsoft Edge HD Neural (regional Indic fallback only when USE_SARVAM=false)
     if result is None:
         voice = INDIC_NEURAL_VOICES.get(lang_code, "hi-IN-MadhurNeural")
         try:

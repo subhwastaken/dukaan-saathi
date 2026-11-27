@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     USE_SARVAM: bool = Field(default=True)
     SARVAM_API_KEY: str = Field(default="")
     KOKORO_MODEL_DIR: str = Field(default="models/kokoro")
+    PIPER_MODEL_DIR: str = Field(default="models/piper")
     WHISPER_MODEL_DIR: str = Field(default="models/whisper")
     GROQ_API_KEY: str = Field(default="")
 
