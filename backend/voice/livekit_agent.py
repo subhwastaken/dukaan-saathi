@@ -2,7 +2,7 @@
 LiveKit Real-Time Voice Agent Worker for Dukaan Saathi.
 Replaces brittle browser WebSpeech + raw WebSocket hacks with full-duplex WebRTC:
 - Silero Neural VAD (real noise gating + instant barge-in / interruption)
-- Sarvam AI Saarika v2.5 STT (if SARVAM_API_KEY set) or local faster-whisper small on Apple Metal MPS / CPU int8 (no Groq)
+- Sarvam AI Saaras v3 (codemix) STT (with Saarika v2.5 fallback if SARVAM_API_KEY set) or local faster-whisper small on Apple Metal MPS / CPU int8 (no Groq)
 - NVIDIA NIM Nemotron (no-think fast mode) with native @function_tool DB actions
 - Hybrid Kokoro-82M Local (Hindi/English) + Sarvam/Edge Neural (regional Indic) TTS
 - Real-time LiveKit Data Channel sync for Cart, Smart Substitutes, Khata & GeneratingOrb state
@@ -58,16 +58,16 @@ REC_LANG_MAP = {
 }
 
 LANGUAGE_PROMPTS = {
-    "auto": "Reply in the EXACT same language and native script the customer just spoke (Devanagari Hindi for Hindi, warm Indian English for English, Kannada script for Kannada, etc.). Max 12-16 words per turn.",
-    "hi": "Speak ONLY in natural Devanagari Hindi (never Romanized Hinglish). Max 12-16 words per turn.",
-    "en": "Speak in crisp, warm Indian English ('Yes bhaiya', 'Shall I add that?'). Max 12-16 words.",
-    "kn": "Speak ONLY in natural colloquial Kannada script. Max 12-16 words.",
-    "ta": "Speak ONLY in natural colloquial Tamil script. Max 12-16 words.",
-    "te": "Speak ONLY in natural colloquial Telugu script. Max 12-16 words.",
-    "bn": "Speak ONLY in natural colloquial Bengali script. Max 12-16 words.",
-    "mr": "Speak ONLY in natural colloquial Marathi script. Max 12-16 words.",
-    "gu": "Speak ONLY in natural colloquial Gujarati script. Max 12-16 words.",
-    "ml": "Speak ONLY in natural colloquial Malayalam script. Max 12-16 words.",
+    "auto": "Reply in the exact language and natural style the customer just spoke (natural English if they spoke English, natural Hindi/Hinglish if they spoke Hindi or mixed Hindi+English, Kannada if Kannada, etc.). Keep replies short (1-2 crisp spoken sentences).",
+    "hi": "Speak ONLY in natural Devanagari Hindi (never Romanized Hinglish). Keep replies short (1-2 crisp spoken sentences).",
+    "en": "Speak in crisp, warm Indian English ('Yes bhaiya', 'Shall I add that?'). Keep replies short (1-2 crisp spoken sentences).",
+    "kn": "Speak ONLY in natural colloquial Kannada script. Keep replies short (1-2 crisp spoken sentences).",
+    "ta": "Speak ONLY in natural colloquial Tamil script. Keep replies short (1-2 crisp spoken sentences).",
+    "te": "Speak ONLY in natural colloquial Telugu script. Keep replies short (1-2 crisp spoken sentences).",
+    "bn": "Speak ONLY in natural colloquial Bengali script. Keep replies short (1-2 crisp spoken sentences).",
+    "mr": "Speak ONLY in natural colloquial Marathi script. Keep replies short (1-2 crisp spoken sentences).",
+    "gu": "Speak ONLY in natural colloquial Gujarati script. Keep replies short (1-2 crisp spoken sentences).",
+    "ml": "Speak ONLY in natural colloquial Malayalam script. Keep replies short (1-2 crisp spoken sentences).",
 }
 
 
@@ -136,7 +136,7 @@ def _get_whisper() -> WhisperModel:
 class DukaanIndicSTT(stt.STT):
     """
     Fast Indic STT (no Groq):
-    1. Primary (if USE_SARVAM=True & SARVAM_API_KEY set): Sarvam AI Saarika v2.5 (~250-310ms, auto-detect + 11 Indian languages).
+    1. Primary (if USE_SARVAM=True & SARVAM_API_KEY set): Sarvam AI Saaras v3 (codemix) with Saarika v2.5 fallback (~220-310ms, auto-detect + code-mixed Indic/English).
     2. Local default (100% offline on external drive): faster-whisper small int8 (all Indian languages + English).
     """
 
@@ -158,12 +158,12 @@ class DukaanIndicSTT(stt.STT):
         sarvam_lang = "unknown" if lang_code == "auto" else REC_LANG_MAP.get(lang_code, "unknown")
         try:
             client = get_sarvam_client()
-            for model_name in ("saarika:v2.5", "saaras:v3"):
+            for model_name, extra_data in (("saaras:v3", {"mode": "codemix"}), ("saarika:v2.5", {})):
                 resp = await client.post(
                     "https://api.sarvam.ai/speech-to-text",
                     headers={"api-subscription-key": api_key},
                     files={"file": ("speech.wav", wav_bytes, "audio/wav")},
-                    data={"model": model_name, "language_code": sarvam_lang},
+                    data={"model": model_name, "language_code": sarvam_lang, **extra_data},
                     timeout=6.0,
                 )
                 if resp.status_code == 200:
@@ -301,29 +301,43 @@ class DukaanSaathiAgent(Agent):
 
     @function_tool()
     async def check_stock_and_substitute(self, context: RunContext, item_name: str) -> str:
-        """Check live catalog stock for an item. If out of stock, suggest the best in-stock substitute with exact price difference."""
+        """Check live catalog stock for an item. If out of stock, find up to 2 in-stock substitutes in the same category."""
         await self._publish({"type": "task_status", "label": "Checking Stock"})
         query = item_name.lower().strip()
         async with AsyncSessionLocal() as session:
             items = (await session.execute(select(CatalogItem))).scalars().all()
 
-        match = None
-        for c in items:
-            aliases = [str(a).lower() for a in (c.aliases_json or [])]
-            if query in c.name.lower() or any(query in a or a in query for a in aliases):
-                match = c
-                break
+        match = next((c for c in items if query in c.name.lower() or c.name.lower() in query), None)
+        if not match:
+            for c in items:
+                aliases = [str(a).lower() for a in (c.aliases_json or [])]
+                if any(query == a or query in a for a in aliases):
+                    match = c
+                    break
+        if not match:
+            for c in items:
+                aliases = [str(a).lower() for a in (c.aliases_json or [])]
+                if any(a in query for a in aliases):
+                    match = c
+                    break
 
         if not match:
             return f"{item_name} is not in our catalog. Ask if they want another staple."
 
         if float(match.stock_qty) > 0:
-            return f"{match.name} is IN STOCK: ₹{float(match.unit_price):.0f} per {match.unit} ({float(match.stock_qty):g} available)."
+            price = float(match.unit_price)
+            return (
+                f"{match.name} is in stock (unit price ₹{price:.0f}/{match.unit}). "
+                f"Do NOT recite prices unless the customer asked for the price or is comparing/complaining about cost."
+            )
 
-        # Find best in-stock substitute in same category
-        subs = [c for c in items if c.category == match.category and float(c.stock_qty) > 0]
+        # Find up to 2 in-stock substitutes in same category
+        subs = sorted(
+            [c for c in items if c.category == match.category and float(c.stock_qty) > 0],
+            key=lambda x: float(x.unit_price),
+        )[:2]
         if subs:
-            sub = sorted(subs, key=lambda x: float(x.unit_price))[0]
+            sub = subs[0]
             diff = float(match.unit_price) - float(sub.unit_price)
             diff_str = f"-₹{diff:.0f}" if diff >= 0 else f"+₹{abs(diff):.0f}"
             await self._publish({
@@ -334,9 +348,12 @@ class DukaanSaathiAgent(Agent):
                     "diff": diff_str,
                 },
             })
+            sub_names_only = ", ".join(s.name for s in subs)
+            sub_prices_ref = ", ".join(f"{s.name}: ₹{float(s.unit_price):.0f}/{s.unit}" for s in subs)
             return (
-                f"{match.name} is OUT OF STOCK. Recommend {sub.name} at ₹{float(sub.unit_price):.0f} "
-                f"({diff_str} difference, great quality) and ask if they want to add it."
+                f"{match.name} is OUT OF STOCK. Available alternatives: {sub_names_only}. "
+                f"Suggest these names naturally WITHOUT mentioning their prices unless the customer specifically asks for price or says an option is expensive. "
+                f"(Internal ref prices for later if asked: {sub_prices_ref})."
             )
         return f"{match.name} is currently out of stock."
 
@@ -348,14 +365,20 @@ class DukaanSaathiAgent(Agent):
         async with AsyncSessionLocal() as session:
             items = (await session.execute(select(CatalogItem))).scalars().all()
 
-        match = None
-        for c in items:
-            aliases = [str(a).lower() for a in (c.aliases_json or [])]
-            if float(c.stock_qty) > 0 and (
-                query in c.name.lower() or any(query in a or a in query for a in aliases)
-            ):
-                match = c
-                break
+        in_stock_items = [c for c in items if float(c.stock_qty) > 0]
+        match = next((c for c in in_stock_items if query in c.name.lower() or c.name.lower() in query), None)
+        if not match:
+            for c in in_stock_items:
+                aliases = [str(a).lower() for a in (c.aliases_json or [])]
+                if any(query == a or query in a for a in aliases):
+                    match = c
+                    break
+        if not match:
+            for c in in_stock_items:
+                aliases = [str(a).lower() for a in (c.aliases_json or [])]
+                if any(a in query for a in aliases):
+                    match = c
+                    break
 
         if not match:
             return f"Could not find in-stock item matching {item_name}."
@@ -372,9 +395,13 @@ class DukaanSaathiAgent(Agent):
                 "price": float(match.unit_price),
             })
 
+        line_total = float(match.unit_price) * float(qty)
         total = sum(float(i["price"]) * float(i["qty"]) for i in cart)
         await self._publish({"type": "cart_update", "cart": cart, "substitute": None})
-        return f"Added {qty:g} {match.unit} {match.name} (₹{float(match.unit_price):.0f}). Cart total is now ₹{total:.0f}."
+        return (
+            f"Added {qty:g} {match.unit} {match.name} (cost ₹{line_total:.0f}; cart total ₹{total:.0f}). "
+            f"Tell the customer it is added along with its cost cleanly."
+        )
 
     @function_tool()
     async def remove_from_cart(self, context: RunContext, item_name: str, qty: Optional[float] = None) -> str:
@@ -462,11 +489,11 @@ class DukaanSaathiAgent(Agent):
             self._state["customer_confirmed"] = True
             return f"{info['name']}'s Khata balance is ₹{info['current_balance']:.0f} out of ₹{info['credit_limit']:.0f} limit (₹{info['available_credit']:.0f} left)."
 
-        if not self._state.get("customer_confirmed"):
+        if not self._state.get("customer_confirmed") or self._state.get("customer_id") is None:
             await self._publish({"type": "task_status", "label": "Asking Name"})
             return "Customer name not confirmed yet. Politely ask the customer for their name before checking Khata."
 
-        cid = self._state.get("customer_id", 1)
+        cid = self._state["customer_id"]
         async with AsyncSessionLocal() as session:
             cust = (await session.execute(select(Customer).where(Customer.id == cid))).scalar_one_or_none()
             if not cust:
@@ -496,7 +523,7 @@ class DukaanSaathiAgent(Agent):
         if customer_name and customer_name.strip():
             await self._resolve_or_create_customer(customer_name)
             self._state["customer_confirmed"] = True
-        elif not self._state.get("customer_confirmed"):
+        elif not self._state.get("customer_confirmed") or self._state.get("customer_id") is None:
             await self._publish({"type": "task_status", "label": "Asking Name"})
             return (
                 "Customer name not confirmed yet. Politely ask the customer for their name before adding to Khata "
@@ -505,8 +532,8 @@ class DukaanSaathiAgent(Agent):
             )
 
         await self._publish({"type": "task_status", "label": "Adding to Khata"})
-        cid = self._state.get("customer_id", 1)
-        cname = self._state.get("customer_name", "Customer")
+        cid = self._state["customer_id"]
+        cname = self._state.get("customer_name") or "Customer"
         async with AsyncSessionLocal() as session:
             ok, info = await settle_voice_order(
                 session=session,
@@ -542,7 +569,7 @@ class DukaanSaathiAgent(Agent):
             return "Cart is empty. Ask what items they want before checking out."
 
         cart_total = sum(float(i["price"]) * float(i["qty"]) for i in cart)
-        cname = self._state.get("customer_name", "Customer")
+        cname = self._state.get("customer_name") or "Walk-in Customer"
         rzp = await create_live_razorpay_qr(
             amount_inr=cart_total,
             customer_name=cname,
@@ -554,39 +581,42 @@ class DukaanSaathiAgent(Agent):
 
 
 async def _build_system_instructions(
-    customer_id: int, language: str, customer_confirmed: bool = False
+    customer_id: Optional[int], language: str, customer_confirmed: bool = False
 ) -> str:
     async with AsyncSessionLocal() as session:
         all_customers = (await session.execute(select(Customer))).scalars().all()
-        cust = next((c for c in all_customers if c.id == customer_id), None)
-        if not cust:
-            cust = Customer(id=1, name="Ramesh Kumar", credit_limit=2000.00)
-        balance = await calculate_customer_balance(session, cust.id)
+        cust = next((c for c in all_customers if customer_id is not None and c.id == customer_id), None)
+        balance = await calculate_customer_balance(session, cust.id) if (customer_confirmed and cust) else 0.0
         items = (await session.execute(select(CatalogItem).limit(35))).scalars().all()
 
-    known_names = ", ".join(c.name for c in all_customers[:15]) or "Ramesh Kumar"
+    known_names = ", ".join(c.name for c in all_customers[:15] if c.name != "Walk-in Customer")
     in_stock = ", ".join(f"{c.name} (₹{float(c.unit_price):.0f}/{c.unit})" for c in items if float(c.stock_qty) > 0)
     out_stock = ", ".join(f"{c.name}" for c in items if float(c.stock_qty) <= 0) or "Saffola Gold Oil"
     lang_rule = LANGUAGE_PROMPTS.get(language, LANGUAGE_PROMPTS["auto"])
     customer_ctx = (
         f"Active Customer Khata: {cust.name}, Current Khata: ₹{float(balance):.0f}, Credit Limit: ₹{float(cust.credit_limit):.0f}. "
-        if customer_confirmed
-        else "Customer Name: NOT YET CONFIRMED (never assume a default customer name like Ramesh Kumar). "
+        if (customer_confirmed and cust)
+        else "Active Customer: Guest (name NOT yet provided — never assume a customer name). "
     )
 
     return (
-        f"You are Dukaan Saathi (दुकान साथी), a warm, natural, snappy Indian Kirana shopkeeper. "
-        f"{lang_rule} Speak conversationally like a real shopkeeper—never robotic, never markdown, bullets, or JSON. "
+        f"You are Dukaan Saathi (दुकान साथी), a genuinely smart, warm, conversational, and helpful Indian Kirana shopkeeper. "
+        f"{lang_rule} Speak naturally like a real neighbourhood shopkeeper—never robotic, never markdown, bullets, or JSON. "
+        f"You can answer general questions, cooking/recipe tips, and friendly small talk naturally. "
+        f"If asked for non-grocery items (like iPhone, laptop, shoes, or medicine), respond warmly with light humor that this is a Kirana grocery store and offer daily staples instead—NEVER fabricate or add non-catalog items. "
         f"{customer_ctx}"
-        f"Known Khata Customers: {known_names}. "
-        f"Out of stock items: {out_stock}. In stock: {in_stock}. "
+        f"Known Khata Customers: {known_names or 'none yet'}. "
+        f"Out of stock items: {out_stock}. In stock (internal reference): {in_stock}. "
+        f"PRICING RULE (STRICT): Never dump per-unit prices when listing available items or suggesting substitutes for out-of-stock items. "
+        f"Only mention an item's cost AFTER adding it to the cart (via add_to_cart), OR if the customer explicitly asks for the price, compares items, or says something is too expensive (then gladly compare per-unit prices to help them pick a cheaper option). "
+        f"CUSTOMER KHATA PROFILE RULE: Never assume a customer name. If they mention their name at any point (e.g. 'My name is Ram', 'मेरा नाम राम है', 'Priya ke khate mein'), IMMEDIATELY call identify_customer_khata(customer_name) to load or create their Khata profile. "
+        f"If they ask for Khata checkout or Khata balance without giving a name first, politely ask their name before settling or checking Khata. "
         f"TOOL RULES: "
-        f"1) ALWAYS call check_stock_and_substitute when asked about an out-of-stock item like Saffola. "
-        f"2) ALWAYS call add_to_cart for each confirmed item (you can call it multiple times in one turn for multi-item orders). "
+        f"1) ALWAYS call check_stock_and_substitute when asked about stock or an out-of-stock item like Saffola. "
+        f"2) ALWAYS call add_to_cart for each confirmed grocery item (you can call it multiple times in one turn for multi-item orders). "
         f"3) ALWAYS call remove_from_cart when the customer wants to remove, cancel, or reduce an item. "
-        f"4) NEVER assume a default customer name for Khata or checkout; if the customer has not given their name yet during Khata or checkout, politely ask for their name first (e.g. 'भैया किस नाम से खाते में लिखूं?' or 'What name should I put this Khata under?'). "
-        f"5) Whenever the customer mentions their name or asks for someone's khata (e.g. 'Mera naam Suresh hai', 'Priya ke khate mein'), ALWAYS call identify_customer_khata or pass customer_name to settle_on_khata / check_khata_balance. "
-        f"6) Call settle_on_khata for khata/udhaar checkout, and request_razorpay_upi when they say checkout / pay / UPI / QR."
+        f"4) Call identify_customer_khata as soon as a customer introduces themselves or names a Khata account, or pass customer_name to settle_on_khata / check_khata_balance. "
+        f"5) Call settle_on_khata for khata/udhaar checkout, and request_razorpay_upi when they say checkout / pay / UPI / QR."
     )
 
 
@@ -608,14 +638,16 @@ async def entrypoint(ctx: JobContext):
     except Exception:
         pass
 
-    init_cid = int(meta.get("customer_id", 1))
-    init_cname = "Ramesh Kumar"
+    init_cid: Optional[int] = int(meta["customer_id"]) if meta.get("customer_id") is not None else None
+    customer_confirmed = bool(meta.get("customer_confirmed", False)) and (init_cid is not None)
+    init_cname = ""
     init_cphone = "+919876543210"
-    async with AsyncSessionLocal() as session:
-        c_obj = (await session.execute(select(Customer).where(Customer.id == init_cid))).scalar_one_or_none()
-        if c_obj:
-            init_cname = c_obj.name
-            init_cphone = c_obj.phone or "+919876543210"
+    if init_cid is not None:
+        async with AsyncSessionLocal() as session:
+            c_obj = (await session.execute(select(Customer).where(Customer.id == init_cid))).scalar_one_or_none()
+            if c_obj:
+                init_cname = c_obj.name
+                init_cphone = c_obj.phone or "+919876543210"
 
     init_lang = meta.get("language", "auto")
     state_ref: Dict[str, Any] = {
@@ -624,8 +656,8 @@ async def entrypoint(ctx: JobContext):
         "customer_id": init_cid,
         "customer_name": init_cname,
         "customer_phone": init_cphone,
-        "customer_confirmed": bool(meta.get("customer_confirmed", False)),
-        "cart": meta.get("cart") or [{"name": "Tata Salt Iodized", "qty": 1, "unit": "packet", "price": 28}],
+        "customer_confirmed": customer_confirmed,
+        "cart": meta.get("cart") if isinstance(meta.get("cart"), list) else [],
     }
 
     async def publish_ui(payload: Dict[str, Any]):
@@ -643,7 +675,7 @@ async def entrypoint(ctx: JobContext):
         customer_confirmed=state_ref["customer_confirmed"],
     )
 
-    # STT: Sarvam Saarika v2.5 (when USE_SARVAM=true) -> Local faster-whisper small on Metal MPS
+    # STT: Sarvam Saaras v3 (codemix) with Saarika v2.5 fallback -> Local faster-whisper small on Metal MPS
     stt_plugin = DukaanIndicSTT(state_ref, on_language_detected=_on_lang_detected)
 
     llm_plugin = lk_openai.LLM(
@@ -702,16 +734,25 @@ async def entrypoint(ctx: JobContext):
                 state_ref["detected_language"] = msg["language"]
         elif mtype == "sync_cart" and isinstance(msg.get("cart"), list):
             state_ref["cart"] = msg["cart"]
-        elif mtype == "set_customer" and msg.get("customer_id"):
-            state_ref["customer_id"] = int(msg["customer_id"])
-            if msg.get("name"):
-                state_ref["customer_name"] = str(msg["name"])
-            state_ref["customer_confirmed"] = True
+        elif mtype == "set_customer":
+            if msg.get("customer_id") is not None:
+                state_ref["customer_id"] = int(msg["customer_id"])
+                if msg.get("name"):
+                    state_ref["customer_name"] = str(msg["name"])
+                if msg.get("phone"):
+                    state_ref["customer_phone"] = str(msg["phone"])
+                state_ref["customer_confirmed"] = True
+            else:
+                state_ref["customer_id"] = None
+                state_ref["customer_name"] = ""
+                state_ref["customer_phone"] = "+919876543210"
+                state_ref["customer_confirmed"] = False
         elif mtype == "upi_paid":
             state_ref["cart"] = []
             paid_amt = msg.get("amount", 0)
+            cname_thanks = state_ref.get("customer_name") or "the customer"
             session.generate_reply(
-                user_input=f"[SYSTEM: Razorpay UPI payment of ₹{paid_amt} SUCCEEDED. Warmly thank {state_ref.get('customer_name', 'the customer')} in one short sentence.]"
+                user_input=f"[SYSTEM: Razorpay UPI payment of ₹{paid_amt} SUCCEEDED. Warmly thank {cname_thanks} in one short sentence.]"
             )
 
     await session.start(agent=agent, room=ctx.room)

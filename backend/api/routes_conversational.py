@@ -52,21 +52,21 @@ class ConversationalTurnRequest(BaseModel):
 
 
 class VoiceUpiSettleRequest(BaseModel):
-    customer_id: int = 1
+    customer_id: Optional[int] = None
     cart: List[Dict[str, Any]]
     language: str = "hi"
     reference_id: Optional[str] = None
 
 
 class LiveKitTokenRequest(BaseModel):
-    customer_id: int = 1
+    customer_id: Optional[int] = None
     customer_confirmed: bool = False
     language: str = "auto"
     cart: List[Dict[str, Any]] = []
 
 
 class RazorpayLinkRequest(BaseModel):
-    customer_id: int = 1
+    customer_id: Optional[int] = None
     amount: float
     description: Optional[str] = "Dukaan Saathi Kirana Checkout"
 
@@ -342,9 +342,29 @@ async def settle_voice_upi(
     session: AsyncSession = Depends(get_db),
 ):
     """Persists a completed Voice Mode Razorpay UPI checkout into Order + LedgerEntry + stock."""
+    target_customer_id = req.customer_id
+    if target_customer_id is None:
+        walkin = (
+            await session.execute(
+                select(Customer).where(Customer.telegram_id == "walkin_guest")
+            )
+        ).scalar_one_or_none()
+        if not walkin:
+            walkin = Customer(
+                telegram_id="walkin_guest",
+                name="Walk-in Customer",
+                phone="+919876543210",
+                preferred_language=req.language or "hi",
+                credit_limit=0.00,
+            )
+            session.add(walkin)
+            await session.commit()
+            await session.refresh(walkin)
+        target_customer_id = walkin.id
+
     ok, info = await settle_voice_order(
         session=session,
-        customer_id=req.customer_id,
+        customer_id=target_customer_id,
         cart_items=req.cart,
         payment_method="razorpay_test",
         raw_transcript="Voice Mode Razorpay UPI payment",
@@ -367,8 +387,10 @@ async def create_voice_razorpay_link(
     session: AsyncSession = Depends(get_db),
 ):
     """Creates a real Razorpay Test Mode Payment Link + scannable QR PNG for instant phone UPI checkout."""
-    cust = (await session.execute(select(Customer).where(Customer.id == req.customer_id))).scalar_one_or_none()
-    name = cust.name if cust else "Kirana Customer"
+    cust = None
+    if req.customer_id is not None:
+        cust = (await session.execute(select(Customer).where(Customer.id == req.customer_id))).scalar_one_or_none()
+    name = cust.name if cust else "Walk-in Customer"
     phone = (cust.phone if cust and cust.phone else "+919876543210")
     return await create_live_razorpay_qr(
         amount_inr=req.amount,
@@ -391,10 +413,11 @@ async def create_livekit_token(req: LiveKitTokenRequest):
     from livekit import api as lk_api
 
     room_name = f"dukaan-voice-{uuid.uuid4().hex[:8]}"
-    identity = f"buyer-{req.customer_id}-{uuid.uuid4().hex[:4]}"
+    cid_label = str(req.customer_id) if req.customer_id is not None else "guest"
+    identity = f"buyer-{cid_label}-{uuid.uuid4().hex[:4]}"
     metadata = json.dumps({
         "customer_id": req.customer_id,
-        "customer_confirmed": req.customer_confirmed,
+        "customer_confirmed": bool(req.customer_confirmed and req.customer_id is not None),
         "language": req.language,
         "cart": req.cart,
     })
@@ -402,7 +425,7 @@ async def create_livekit_token(req: LiveKitTokenRequest):
     token = (
         lk_api.AccessToken(settings.LIVEKIT_API_KEY, settings.LIVEKIT_API_SECRET)
         .with_identity(identity)
-        .with_name(f"Customer #{req.customer_id}")
+        .with_name(f"Customer #{req.customer_id}" if req.customer_id is not None else "Walk-in Customer")
         .with_metadata(metadata)
         .with_grants(
             lk_api.VideoGrants(

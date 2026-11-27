@@ -67,8 +67,8 @@ export default function VendorDashboard() {
   const [reminderDraft, setReminderDraft] = useState<{ customerId: number; text: string } | null>(null);
 
   // Quick Voice Simulator state
-  const [customTranscript, setCustomTranscript] = useState("भैया, 2 किलो चीनी और 1 लीटर तेल उधार पे लिख लो");
-  const [customLanguage, setCustomLanguage] = useState("hi");
+  const [customTranscript, setCustomTranscript] = useState("2 kg sugar and 1 litre oil on Khata");
+  const [customLanguage, setCustomLanguage] = useState("en");
   const [customPayment, setCustomPayment] = useState("udhaar");
 
   // Fetch initial data
@@ -110,7 +110,7 @@ export default function VendorDashboard() {
     }
   }, [selectedOrder]);
 
-  const speakSoundbox = (text: string, lang = "hi-IN") => {
+  const speakSoundbox = (text: string, lang = "en-IN") => {
     if (!soundboxEnabled || typeof window === "undefined" || !("speechSynthesis" in window)) return;
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
@@ -123,7 +123,7 @@ export default function VendorDashboard() {
     try {
       const res = await fetch(`${BACKEND_URL}/api/orders/${orderId}/approve`, { method: "POST" });
       if (res.ok) {
-        speakSoundbox(`ऑर्डर स्वीकार किया। उधारी खाते में जोड़ा गया।`);
+        speakSoundbox("Order approved and recorded on Khata");
         fetchData();
       }
     } catch (e) {
@@ -144,7 +144,7 @@ export default function VendorDashboard() {
     try {
       const res = await fetch(`${BACKEND_URL}/api/orders/${orderId}/simulate-razorpay-paid`, { method: "POST" });
       if (res.ok) {
-        speakSoundbox(`Razorpay par payment prapt hua.`);
+        speakSoundbox("Razorpay payment received");
         fetchData();
       }
     } catch (e) {
@@ -167,7 +167,7 @@ export default function VendorDashboard() {
       });
       if (res.ok) {
         const data = await res.json();
-        speakSoundbox("नया वॉइस ऑर्डर प्राप्त हुआ।");
+        speakSoundbox("New voice order received");
         fetchData();
         setSelectedOrder(data);
       }
@@ -183,7 +183,7 @@ export default function VendorDashboard() {
       const res = await fetch(`${BACKEND_URL}/api/customers/${custId}/reminder-draft`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ preferred_language: "hi" })
+        body: JSON.stringify({ preferred_language: "en" })
       });
       if (res.ok) {
         const data = await res.json();
@@ -221,7 +221,7 @@ export default function VendorDashboard() {
             </Link>
             <div>
               <div className="flex items-center gap-2">
-                <span className="font-bold text-[#13121E] text-base tracking-tight">भैया किराना स्टोर</span>
+                <span className="font-bold text-[#13121E] text-base tracking-tight">Dukaan Saathi Store</span>
                 <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-[#059669] border border-emerald-500/25 font-semibold inline-flex items-center gap-1.5">
                   <span className="w-1.5 h-1.5 rounded-full bg-[#059669] animate-pulse" />
                   Live Terminal
@@ -316,7 +316,7 @@ export default function VendorDashboard() {
                 type="text"
                 value={customTranscript}
                 onChange={(e) => setCustomTranscript(e.target.value)}
-                placeholder="Type or speak Indic order (e.g. 2 kilo cheeni...)"
+                placeholder="Type a voice order (e.g. 2 kg sugar and 1 litre oil...)"
                 className="w-full bg-white/95 border border-slate-200/90 rounded-full px-4 py-2 text-xs text-[#13121E] placeholder-slate-400 focus:outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/15 shadow-xs transition-all"
               />
             </div>
@@ -449,7 +449,7 @@ export default function VendorDashboard() {
                         className="px-4 py-2 bg-[#059669] hover:bg-emerald-700 text-white rounded-full text-xs font-semibold flex items-center gap-1.5 shadow-[0_6px_16px_-4px_rgba(5,150,105,0.4)] transition-all"
                       >
                         <Check className="w-4 h-4" />
-                        Approve (स्वीकारें)
+                        Approve
                       </button>
                       <button
                         onClick={() => handleReject(selectedOrder.id)}
@@ -581,7 +581,7 @@ export default function VendorDashboard() {
           <div className="rounded-[24px] bg-white/80 backdrop-blur-md border border-white/90 shadow-[0_12px_36px_-12px_rgba(30,32,51,0.08)] overflow-hidden">
             <div className="p-5 border-b border-slate-200/75 flex items-center justify-between">
               <div>
-                <h3 className="font-bold text-[#13121E] text-base tracking-tight">बही-खाता (Deterministic Customer Ledger)</h3>
+                <h3 className="font-bold text-[#13121E] text-base tracking-tight">Khata Ledger (Deterministic Customer Ledger)</h3>
                 <p className="text-xs text-slate-600">Strictly computed via Python Decimal: Balance = Sum(Credits) - Sum(Payments)</p>
               </div>
             </div>
