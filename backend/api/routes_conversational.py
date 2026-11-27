@@ -57,6 +57,12 @@ class VoiceUpiSettleRequest(BaseModel):
     reference_id: Optional[str] = None
 
 
+class LiveKitTokenRequest(BaseModel):
+    customer_id: int = 1
+    language: str = "hi"
+    cart: List[Dict[str, Any]] = []
+
+
 LANGUAGE_INSTRUCTIONS = {
     "hi": "Reply ONLY in pure Devanagari Hindi script (never Romanized Hinglish). Example: 'भैया सफोला खत्म है, फॉर्च्यून तेल दे दूं? ₹30 सस्ता है।'",
     "en": "Speak in crisp, friendly Indian English ('Saffola oil is out, bhaiya. Want Fortune? ₹30 cheaper.').",
@@ -345,6 +351,43 @@ async def settle_voice_upi(
         "status": "paid",
     })
     return {"status": "paid", **info}
+
+
+@router.post("/livekit-token")
+async def create_livekit_token(req: LiveKitTokenRequest):
+    """Mints a signed LiveKit room token for full-duplex WebRTC voice sessions."""
+    import uuid
+    from livekit import api as lk_api
+
+    room_name = f"dukaan-voice-{uuid.uuid4().hex[:8]}"
+    identity = f"buyer-{req.customer_id}-{uuid.uuid4().hex[:4]}"
+    metadata = json.dumps({
+        "customer_id": req.customer_id,
+        "language": req.language,
+        "cart": req.cart,
+    })
+
+    token = (
+        lk_api.AccessToken(settings.LIVEKIT_API_KEY, settings.LIVEKIT_API_SECRET)
+        .with_identity(identity)
+        .with_name(f"Customer #{req.customer_id}")
+        .with_metadata(metadata)
+        .with_grants(
+            lk_api.VideoGrants(
+                room_join=True,
+                room=room_name,
+                can_publish=True,
+                can_subscribe=True,
+                can_publish_data=True,
+            )
+        )
+        .to_jwt()
+    )
+    return {
+        "url": settings.LIVEKIT_URL,
+        "token": token,
+        "room": room_name,
+    }
 
 
 @router.websocket("/ws")

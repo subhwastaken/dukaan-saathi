@@ -36,6 +36,11 @@ class Settings(BaseSettings):
     SARVAM_API_KEY: str = Field(default="")
     KOKORO_MODEL_DIR: str = Field(default="models/kokoro")
 
+    # LiveKit Real-Time Voice Pipeline (defaults match `livekit-server --dev`; override in .env for LiveKit Cloud)
+    LIVEKIT_URL: str = Field(default="ws://localhost:7880")
+    LIVEKIT_API_KEY: str = Field(default="devkey")
+    LIVEKIT_API_SECRET: str = Field(default="secret")
+
     # Telegram Bot
     TELEGRAM_BOT_TOKEN: str = Field(default="")
     TELEGRAM_SECRET_TOKEN: str = "dukaan_saathi_secret_webhook_token"

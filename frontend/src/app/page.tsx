@@ -3,6 +3,12 @@
 import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import {
+  Room,
+  RoomEvent,
+  Track,
+  type RemoteTrack,
+} from "livekit-client";
+import {
   Mic,
   MicOff,
   Volume2,
@@ -19,6 +25,7 @@ import {
   Receipt,
   UserCheck,
   Globe,
+  Radio,
 } from "lucide-react";
 import OrbBloop from "@/components/ui/orb-bloop";
 import GeneratingOrb from "@/components/ui/generating-orb";
@@ -43,79 +50,72 @@ interface MessageTurn {
 
 const BACKEND_URL =
   process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:8000";
-const WS_URL = BACKEND_URL.replace(/^http/, "ws") + "/api/voice/ws";
 
 const INDIAN_LANGUAGES = [
-  { code: "hi", name: "हिन्दी (Hindi)", recCode: "hi-IN" },
-  { code: "en", name: "English (Indian)", recCode: "en-IN" },
-  { code: "kn", name: "ಕನ್ನಡ (Kannada)", recCode: "kn-IN" },
-  { code: "ta", name: "தமிழ் (Tamil)", recCode: "ta-IN" },
-  { code: "te", name: "తెలుగు (Telugu)", recCode: "te-IN" },
-  { code: "bn", name: "বাংলা (Bengali)", recCode: "bn-IN" },
-  { code: "mr", name: "मराठी (Marathi)", recCode: "mr-IN" },
-  { code: "gu", name: "ગુજરાતી (Gujarati)", recCode: "gu-IN" },
-  { code: "ml", name: "മലയാളം (Malayalam)", recCode: "ml-IN" },
+  { code: "hi", name: "हिन्दी (Hindi)" },
+  { code: "en", name: "English (Indian)" },
+  { code: "kn", name: "ಕನ್ನಡ (Kannada)" },
+  { code: "ta", name: "தமிழ் (Tamil)" },
+  { code: "te", name: "తెలుగు (Telugu)" },
+  { code: "bn", name: "বাংলা (Bengali)" },
+  { code: "mr", name: "मराठी (Marathi)" },
+  { code: "gu", name: "ગુજરાતી (Gujarati)" },
+  { code: "ml", name: "മലയാളം (Malayalam)" },
 ];
 
 const GREETINGS: Record<string, string> = {
-  hi: "नमस्ते भैया! दुकान साथी में स्वागत है। चीनी, तेल, आटा सब ताजा है, क्या चाहिए बताइए?",
-  en: "Hello bhaiya! Welcome to Dukaan Saathi. Oil, sugar, atta, tea are all fresh in stock, what do you need?",
-  kn: "ನಮಸ್ಕಾರ ಸರ್! ಅಂಗಡಿ ಸಾಥಿಗೆ ಸ್ವಾಗತ. ಎಣ್ಣೆ, ಸಕ್ಕರೆ, ಅಕ್ಕಿ ಎಲ್ಲಾ ಇದೆ, ಏನು ಬೇಕು ಹೇಳಿ?",
-  ta: "வணக்கம் ஐயா! கடை சாதிக்கு வரவேற்கிறோம். சர்க்கரை, எண்ணெய், கோதுமை எல்லாம் இருக்கு, என்ன வேணும்?",
-  te: "నమస్కారం అండి! దుకాణ్ సాథీకి స్వాగతం. నూనె, చక్కెర, పిండి అన్నీ ఉన్నాయి, ఏమి కావాలి?",
-  bn: "নমস্কার দাদা! দোকান সাথীতে স্বাগত। চিনি, তেল, আটা সব ভালো আছে, কি কি লাগবে বলুন?",
-  mr: "नमस्कार भाऊ! दुकान साथीमध्ये स्वागत आहे. तेल, साखर, गहू सर्व ताजे आहे, काय पाहिजे सांगा?",
-  gu: "નમસ્તે ભાઈ! દુકાન સાથીમાં સ્વાગત છે. તેલ, ખાંડ, લોટ બધું તાજું છે, શું જોઈએ છે બોલો?",
-  ml: "നമസ്കാരം ചേട്ടാ! കടയിലേക്ക് സ്വാഗതം. എണ്ണ, പഞ്ചസാര, അരി എല്ലാം ഉണ്ട്, എന്താണ് വേണ്ടത്?",
+  hi: "नमस्ते भैया! दुकान साथी में स्वागत है। ऑर्ब दबाकर लाइव बात शुरू करें।",
+  en: "Hello bhaiya! Welcome to Dukaan Saathi. Tap the orb to start live voice.",
+  kn: "ನಮಸ್ಕಾರ ಸರ್! ಅಂಗಡಿ ಸಾಥಿಗೆ ಸ್ವಾಗತ. ಲೈವ್ ಧ್ವನಿ ಪ್ರಾರಂಭಿಸಲು ಆರ್ಬ್ ಒತ್ತಿರಿ.",
+  ta: "வணக்கம் ஐயா! கடை சாதிக்கு வரவேற்கிறோம். பேச ஆர்பை அழுத்தவும்.",
+  te: "నమస్కారం అండి! దుకాణ్ సాథీకి స్వాగతం. మాట్లాడటానికి ఆర్బ్ నొక్కండి.",
+  bn: "নমস্কার দাদা! দোকান সাথীতে স্বাগত। লাইভ ভয়েস শুরু করতে অর্ব ট্যাপ করুন।",
+  mr: "नमस्कार भाऊ! दुकान साथीमध्ये स्वागत आहे. बोलण्यासाठी ऑर्ब टॅप करा.",
+  gu: "નમસ્તે ભાઈ! દુકાન સાથીમાં સ્વાગત છે. બોલવા માટે ઓર્બ દબાવો.",
+  ml: "നമസ്കാരം ചേട്ടാ! കടയിലേക്ക് സ്വാഗതം. സംസാരിക്കാൻ ഓർബ് അമർത്തുക.",
 };
 
 const TEST_SCENARIOS = [
   {
     title: "1. Out-of-Stock Oil Check",
     speech: "भैया Saffola oil hai kya?",
-    hint: "Smart Substitution: Saffola out -> Fortune recommended (-₹30 cheaper)",
   },
   {
     title: "2. Confirm Substitute + Sugar",
     speech: "हाँ Fortune दे दो और 2 किलो चीनी भी",
-    hint: "Live Cart adds Fortune Sunflower Oil + Madhur Sugar",
   },
   {
     title: "3. Settle on Kirana Khata",
     speech: "भैया खाते में लिख लो",
-    hint: "Validates against ₹2,000 credit headroom & updates ledger",
   },
   {
     title: "4. Pay via Razorpay UPI",
     speech: "ऑनलाइन UPI से पे करूँगा",
-    hint: "Opens Razorpay QR payment with Soundbox confirmation",
   },
 ];
 
 export default function DukaanSaathiVoicePage() {
-  // Voice & Conversation States
   const [selectedLanguage, setSelectedLanguage] = useState("hi");
   const [voiceState, setVoiceState] = useState<
     "idle" | "listening" | "thinking" | "speaking"
   >("idle");
   const [taskLabel, setTaskLabel] = useState("Generating");
-  const [isSessionActive, setIsSessionActive] = useState(false);
+  const [isLiveKitConnected, setIsLiveKitConnected] = useState(false);
+  const [isConnecting, setIsConnecting] = useState(false);
   const [userTranscript, setUserTranscript] = useState("");
   const [dukaandaarReply, setDukaandaarReply] = useState(GREETINGS.hi);
   const [history, setHistory] = useState<MessageTurn[]>([
     { role: "dukaandaar", text: GREETINGS.hi },
   ]);
 
-  // Smart Substitution Alert State
   const [substituteAlert, setSubstituteAlert] = useState<{
     original: string;
     replacement: string;
     diff: string;
   } | null>(null);
 
-  // Cart & Customer State
   const [cart, setCart] = useState<CartItem[]>([
-    { name: "Tata Salt Vacuum Evaporated", qty: 1, unit: "kg", price: 28 },
+    { name: "Tata Salt Iodized", qty: 1, unit: "packet", price: 28 },
   ]);
   const [customer, setCustomer] = useState({
     name: "रमेश कुमार (Ramesh Kumar)",
@@ -123,7 +123,6 @@ export default function DukaanSaathiVoicePage() {
     currentKhata: 340,
   });
 
-  // Audio & Modals
   const [isMuted, setIsMuted] = useState(false);
   const [isRazorpayOpen, setIsRazorpayOpen] = useState(false);
   const [khataNotification, setKhataNotification] = useState<string | null>(
@@ -131,10 +130,8 @@ export default function DukaanSaathiVoicePage() {
   );
 
   // Refs
+  const roomRef = useRef<Room | null>(null);
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
-  const recognitionRef = useRef<any>(null);
-  const silenceTimerRef = useRef<any>(null);
-  const wsRef = useRef<WebSocket | null>(null);
   const cartRef = useRef<CartItem[]>(cart);
   cartRef.current = cart;
   const langRef = useRef(selectedLanguage);
@@ -154,48 +151,21 @@ export default function DukaanSaathiVoicePage() {
         }
       })
       .catch(() => {});
-  }, []);
 
-  // Initialize WebSocket connection
-  useEffect(() => {
-    let ws: WebSocket;
-    let reconnectTimer: ReturnType<typeof setTimeout>;
-    const connectWS = () => {
-      try {
-        ws = new WebSocket(WS_URL);
-        ws.onopen = () => console.log("🎙️ Live Voice WebSocket connected");
-        ws.onmessage = (event) => {
-          try {
-            const res = JSON.parse(event.data);
-            if (res.type === "turn_text" && res.data) {
-              handleIncomingTurnData(res.data, false);
-            } else if (res.type === "turn_audio" && res.audio_b64) {
-              playDukaandaarVoice(res.text || "", undefined, {
-                b64: res.audio_b64,
-                mime: res.audio_mime || "audio/ogg",
-              });
-            } else if (res.type === "turn_response" && res.data) {
-              handleIncomingTurnData(res.data, true);
-            }
-          } catch (e) {
-            console.error("WS parse error:", e);
-          }
-        };
-        ws.onclose = () => {
-          reconnectTimer = setTimeout(connectWS, 2500);
-        };
-        wsRef.current = ws;
-      } catch (e) {
-        console.error("WS connect failed:", e);
+    return () => {
+      if (roomRef.current) {
+        roomRef.current.disconnect();
+        roomRef.current = null;
       }
     };
-
-    connectWS();
-    return () => {
-      clearTimeout(reconnectTimer);
-      if (ws) ws.close();
-    };
   }, []);
+
+  // Mute / unmute agent audio element
+  useEffect(() => {
+    if (audioPlayerRef.current) {
+      audioPlayerRef.current.muted = isMuted;
+    }
+  }, [isMuted]);
 
   const currentBloopState: BloopState =
     voiceState === "listening"
@@ -208,23 +178,135 @@ export default function DukaanSaathiVoicePage() {
 
   const orbColors = BLOOP_PALETTES[BloopPaletteName.blue];
 
-  const playDukaandaarVoice = async (
-    text: string,
-    langOverride?: string,
-    inlineAudio?: { b64: string; mime: string }
-  ) => {
-    if (isMuted) {
+  const publishLiveKitData = (payload: Record<string, unknown>) => {
+    const room = roomRef.current;
+    if (!room || room.state !== "connected") return false;
+    try {
+      room.localParticipant.publishData(
+        new TextEncoder().encode(JSON.stringify(payload)),
+        { reliable: true }
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  // Connect or disconnect full-duplex LiveKit WebRTC Voice Session
+  const toggleVoiceSession = async () => {
+    if (isLiveKitConnected || roomRef.current) {
+      try {
+        await roomRef.current?.disconnect();
+      } catch {}
+      roomRef.current = null;
+      setIsLiveKitConnected(false);
       setVoiceState("idle");
       return;
     }
 
-    const lang = langOverride || langRef.current;
+    setIsConnecting(true);
+    setTaskLabel("Connecting");
+    setVoiceState("thinking");
+
+    try {
+      const tokenRes = await fetch(`${BACKEND_URL}/api/voice/livekit-token`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          customer_id: 1,
+          language: langRef.current,
+          cart: cartRef.current,
+        }),
+      });
+      if (!tokenRes.ok) throw new Error("Failed to mint LiveKit token");
+      const { url, token } = await tokenRes.json();
+
+      const room = new Room({ adaptiveStream: true, dynacast: true });
+
+      room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack) => {
+        if (track.kind === Track.Kind.Audio && audioPlayerRef.current) {
+          track.attach(audioPlayerRef.current);
+          audioPlayerRef.current.muted = isMuted;
+          audioPlayerRef.current.play().catch(() => {});
+        }
+      });
+
+      room.on(RoomEvent.DataReceived, (bytes: Uint8Array) => {
+        try {
+          const msg = JSON.parse(new TextDecoder().decode(bytes));
+          if (msg.type === "agent_state") {
+            const st = String(msg.state || "");
+            if (st.includes("speak")) setVoiceState("speaking");
+            else if (st.includes("think")) setVoiceState("thinking");
+            else if (st.includes("listen")) setVoiceState("listening");
+            else setVoiceState("listening");
+          } else if (msg.type === "task_status" && msg.label) {
+            setTaskLabel(msg.label);
+            setVoiceState("thinking");
+          } else if (msg.type === "user_transcript" && msg.text) {
+            setUserTranscript(msg.text);
+            setHistory((prev) => [...prev, { role: "user", text: msg.text }]);
+          } else if (msg.type === "agent_transcript" && msg.text) {
+            setDukaandaarReply(msg.text);
+            setHistory((prev) => [
+              ...prev,
+              { role: "dukaandaar", text: msg.text },
+            ]);
+          } else if (msg.type === "cart_update" && Array.isArray(msg.cart)) {
+            setCart(msg.cart);
+            if (msg.substitute === null) setSubstituteAlert(null);
+          } else if (msg.type === "substitute_alert" && msg.substitute) {
+            setSubstituteAlert(msg.substitute);
+          } else if (msg.type === "khata_settled" && msg.ledger_update) {
+            setCart([]);
+            setCustomer((prev) => ({
+              ...prev,
+              currentKhata: msg.ledger_update.new_balance,
+            }));
+            setKhataNotification(
+              `खाता स्वीकृत! Order #${msg.ledger_update.order_id} बही-खाते में दर्ज हो गया।`
+            );
+            setTimeout(() => setKhataNotification(null), 5000);
+          } else if (msg.type === "open_razorpay") {
+            setIsRazorpayOpen(true);
+          }
+        } catch {}
+      });
+
+      room.on(RoomEvent.Disconnected, () => {
+        setIsLiveKitConnected(false);
+        setVoiceState("idle");
+        roomRef.current = null;
+      });
+
+      await room.connect(url, token);
+      await room.localParticipant.setMicrophoneEnabled(true);
+      roomRef.current = room;
+      setIsLiveKitConnected(true);
+      setVoiceState("listening");
+    } catch (err) {
+      console.error("LiveKit connect error:", err);
+      setKhataNotification(
+        "LiveKit server not reachable. Make sure livekit-server & livekit_agent are running."
+      );
+      setTimeout(() => setKhataNotification(null), 5000);
+      setVoiceState("idle");
+    } finally {
+      setIsConnecting(false);
+    }
+  };
+
+  // Fallback audio player only when clicking quick buttons outside an active LiveKit session
+  const playRestAudio = async (
+    text: string,
+    inlineAudio?: { b64: string; mime: string }
+  ) => {
+    if (isMuted || isLiveKitConnected) return;
     const srcUrl = inlineAudio?.b64
       ? `data:${inlineAudio.mime || "audio/ogg"};base64,${inlineAudio.b64}`
       : `${BACKEND_URL}/api/voice/tts?text=${encodeURIComponent(
           text
-        )}&lang=${lang}`;
-
+        )}&lang=${langRef.current}`;
     const el = audioPlayerRef.current;
     if (el) {
       try {
@@ -232,154 +314,20 @@ export default function DukaanSaathiVoicePage() {
         el.src = srcUrl;
         el.load();
         await el.play();
-        return;
-      } catch (err) {
-        console.warn("Neural TTS playback blocked or interrupted:", err);
-      }
-    }
-    setVoiceState(isSessionActive ? "listening" : "idle");
-  };
-
-  const handleIncomingTurnData = (data: any, autoPlayAudio = true) => {
-    const reply = data.dukaandaar_spoken_reply || "जी भैया, लिख लिया है।";
-    setDukaandaarReply(reply);
-    setHistory((prev) => [...prev, { role: "dukaandaar", text: reply }]);
-
-    if (data.suggested_substitute) {
-      setSubstituteAlert(data.suggested_substitute);
-    } else {
-      setSubstituteAlert(null);
-    }
-
-    if (Array.isArray(data.updated_cart)) {
-      if (data.updated_cart.length > 0 || data.khata_approved) {
-        setCart(data.updated_cart);
-      }
-    }
-
-    if (data.razorpay_requested) {
-      setIsRazorpayOpen(true);
-    }
-    if (data.khata_approved) {
-      if (data.ledger_update && typeof data.ledger_update.new_balance === "number") {
-        setCustomer((prev) => ({
-          ...prev,
-          currentKhata: data.ledger_update.new_balance,
-        }));
-      }
-      setKhataNotification(
-        data.ledger_update?.order_id
-          ? `खाता स्वीकृत! Order #${data.ledger_update.order_id} बही-खाते में दर्ज हो गया।`
-          : "खाता स्वीकृत! हिसाब तुरंत बही-खाते में दर्ज हो गया।"
-      );
-      setTimeout(() => setKhataNotification(null), 5000);
-    }
-
-    if (autoPlayAudio) {
-      const inlineAudio =
-        data.audio_b64 && data.audio_mime
-          ? { b64: data.audio_b64, mime: data.audio_mime }
-          : undefined;
-      playDukaandaarVoice(reply, undefined, inlineAudio);
+      } catch {}
     }
   };
 
-  const startContinuousRecognition = () => {
-    if (typeof window === "undefined") return;
-    const SpeechRec =
-      (window as any).SpeechRecognition ||
-      (window as any).webkitSpeechRecognition;
-    if (!SpeechRec) return;
-
-    try {
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.abort();
-        } catch {}
-      }
-
-      const recognition = new SpeechRec();
-      const currentLangObj =
-        INDIAN_LANGUAGES.find((l) => l.code === langRef.current) ||
-        INDIAN_LANGUAGES[0];
-      recognition.lang = currentLangObj.recCode;
-      recognition.continuous = true;
-      recognition.interimResults = true;
-
-      recognition.onstart = () => setVoiceState("listening");
-
-      recognition.onresult = (event: any) => {
-        let transcript = "";
-        for (let i = event.resultIndex; i < event.results.length; ++i) {
-          transcript += event.results[i][0].transcript;
-        }
-
-        if (transcript.trim()) {
-          setUserTranscript(transcript);
-
-          if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
-          silenceTimerRef.current = setTimeout(() => {
-            if (transcript.trim().length > 1) {
-              try {
-                recognition.stop();
-              } catch {}
-              sendVoiceMessage(transcript);
-            }
-          }, 1100);
-        }
-      };
-
-      recognition.onerror = (e: any) => {
-        if (e.error !== "no-speech") {
-          console.error("Speech rec error:", e);
-        }
-      };
-
-      recognitionRef.current = recognition;
-      recognition.start();
-    } catch (e) {
-      console.error("Recognition start exception:", e);
-    }
-  };
-
-  const toggleVoiceSession = () => {
-    if (isSessionActive) {
-      setIsSessionActive(false);
-      setVoiceState("idle");
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.abort();
-        } catch {}
-      }
-      if (audioPlayerRef.current) {
-        audioPlayerRef.current.pause();
-      }
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
-      }
-      return;
-    }
-
-    setIsSessionActive(true);
-    setVoiceState("listening");
-    startContinuousRecognition();
-  };
-
+  // Send a 1-click scenario or action (routes through LiveKit if connected, else REST API)
   const sendVoiceMessage = async (text: string) => {
     if (!text.trim()) return;
 
     const lower = text.toLowerCase();
-    if (
-      lower.includes("fortune") ||
-      lower.includes("cheeni") ||
-      lower.includes("चीनी") ||
-      lower.includes("add") ||
-      lower.includes("दे दो")
-    ) {
+    if (lower.includes("fortune") || lower.includes("cheeni") || lower.includes("दे दो")) {
       setTaskLabel("Adding Item");
     } else if (lower.includes("khate") || lower.includes("खाते")) {
       setTaskLabel("Updating Khata");
-    } else if (lower.includes("upi") || lower.includes("qr") || lower.includes("online") || lower.includes("पे")) {
+    } else if (lower.includes("upi") || lower.includes("qr") || lower.includes("पे")) {
       setTaskLabel("Generating QR");
     } else {
       setTaskLabel("Generating");
@@ -388,21 +336,14 @@ export default function DukaanSaathiVoicePage() {
     setVoiceState("thinking");
     setUserTranscript(text);
 
-    const updatedHistory = [...history, { role: "user" as const, text }];
-    setHistory(updatedHistory);
-
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(
-        JSON.stringify({
-          message: text,
-          history: updatedHistory.slice(-4),
-          cart: cartRef.current,
-          customer_id: 1,
-          language: langRef.current,
-        })
-      );
+    // Prefer live LiveKit session Data Channel
+    if (publishLiveKitData({ type: "user_text", text })) {
       return;
     }
+
+    // Direct REST turn if user clicked a quick button before connecting LiveKit
+    const updatedHistory = [...history, { role: "user" as const, text }];
+    setHistory(updatedHistory);
 
     try {
       const res = await fetch(`${BACKEND_URL}/api/voice/dukaandaar-chat`, {
@@ -416,83 +357,57 @@ export default function DukaanSaathiVoicePage() {
           language: langRef.current,
         }),
       });
-
       if (res.ok) {
         const data = await res.json();
-        handleIncomingTurnData(data);
-      } else {
-        fallbackHeuristicReply(text);
+        const reply = data.dukaandaar_spoken_reply || "जी भैया, लिख लिया है।";
+        setDukaandaarReply(reply);
+        setHistory((prev) => [...prev, { role: "dukaandaar", text: reply }]);
+        setSubstituteAlert(data.suggested_substitute || null);
+        if (Array.isArray(data.updated_cart) && (data.updated_cart.length > 0 || data.khata_approved)) {
+          setCart(data.updated_cart);
+        }
+        if (data.razorpay_requested) setIsRazorpayOpen(true);
+        if (data.khata_approved && data.ledger_update) {
+          setCustomer((prev) => ({
+            ...prev,
+            currentKhata: data.ledger_update.new_balance,
+          }));
+          setKhataNotification(
+            `खाता स्वीकृत! Order #${data.ledger_update.order_id} बही-खाते में दर्ज हो गया।`
+          );
+          setTimeout(() => setKhataNotification(null), 5000);
+        }
+        await playRestAudio(
+          reply,
+          data.audio_b64 && data.audio_mime
+            ? { b64: data.audio_b64, mime: data.audio_mime }
+            : undefined
+        );
       }
     } catch {
-      fallbackHeuristicReply(text);
+      setVoiceState("idle");
     }
-  };
-
-  const fallbackHeuristicReply = (text: string) => {
-    const lower = text.toLowerCase();
-    let reply = "हाँजी भैया, और क्या सामान चाहिए?";
-
-    if (lower.includes("saffola")) {
-      reply =
-        "भैया, सफोला तेल तो अभी खत्म है। फॉर्च्यून सनफ्लावर ले लो—₹135 का है, ₹30 सस्ता भी है और बहुत बढ़िया भी है, वो दे दूं?";
-      setSubstituteAlert({
-        original: "Saffola Gold Oil",
-        replacement: "Fortune Sunlite Sunflower Oil",
-        diff: "-₹30",
-      });
-    } else if (
-      lower.includes("fortune") ||
-      lower.includes("tel") ||
-      lower.includes("cheeni") ||
-      lower.includes("chini")
-    ) {
-      reply =
-        "जी भैया, 1 फॉर्च्यून तेल और 2 किलो चीनी कार्ट में जोड़ दी है। कुल ₹227 हुआ। खाते में लिखूं या UPI करेंगे?";
-      setCart([
-        {
-          name: "Fortune Sunlite Sunflower Oil",
-          qty: 1,
-          unit: "litre",
-          price: 135,
-        },
-        { name: "Madhur Pure Sugar", qty: 2, unit: "kg", price: 46 },
-      ]);
-      setSubstituteAlert(null);
-    } else if (lower.includes("khate") || lower.includes("udhaar")) {
-      reply =
-        "रमेश जी, आपका सामान खाते में लिख लिया है! पुराना बकाया ₹340 था, नया बिल ₹227, कुल ₹567 हिसाब में दर्ज हो गया है।";
-      setCustomer((prev) => ({ ...prev, currentKhata: 567 }));
-      setKhataNotification("खाता स्वीकृत! हिसाब तुरंत बही-खाते में दर्ज हो गया।");
-      setTimeout(() => setKhataNotification(null), 5000);
-    } else if (
-      lower.includes("online") ||
-      lower.includes("upi") ||
-      lower.includes("pay")
-    ) {
-      reply =
-        "जी बिल्कुल, स्क्रीन पर Razorpay UPI का QR कोड आ गया है, स्कैन करके पे कर दीजिए।";
-      setIsRazorpayOpen(true);
-    }
-
-    setDukaandaarReply(reply);
-    setHistory((prev) => [...prev, { role: "dukaandaar", text: reply }]);
-    playDukaandaarVoice(reply);
   };
 
   const updateItemQty = (index: number, delta: number) => {
     setCart((prev) => {
       const updated = [...prev];
       const newQty = updated[index].qty + delta;
-      if (newQty <= 0) {
-        return updated.filter((_, i) => i !== index);
-      }
-      updated[index] = { ...updated[index], qty: newQty };
-      return updated;
+      const next =
+        newQty <= 0
+          ? updated.filter((_, i) => i !== index)
+          : updated.map((item, i) => (i === index ? { ...item, qty: newQty } : item));
+      publishLiveKitData({ type: "sync_cart", cart: next });
+      return next;
     });
   };
 
   const removeItem = (index: number) => {
-    setCart((prev) => prev.filter((_, i) => i !== index));
+    setCart((prev) => {
+      const next = prev.filter((_, i) => i !== index);
+      publishLiveKitData({ type: "sync_cart", cart: next });
+      return next;
+    });
   };
 
   const cartTotal = cart.reduce((acc, item) => acc + item.price * item.qty, 0);
@@ -503,22 +418,16 @@ export default function DukaanSaathiVoicePage() {
 
   return (
     <div className="flex flex-col h-screen w-screen bg-[#05070e] text-slate-100 overflow-hidden font-sans select-none">
-      {/* Hidden HTML5 Audio Element for Real Dukaandaar Voice */}
+      {/* Audio Element attached to LiveKit Remote Audio Track (or REST fallback) */}
       <audio
         ref={audioPlayerRef}
+        autoPlay
         crossOrigin="anonymous"
-        onPlay={() => setVoiceState("speaking")}
-        onEnded={() => {
-          if (isSessionActive) {
-            setVoiceState("listening");
-            startContinuousRecognition();
-          } else {
-            setVoiceState("idle");
-          }
+        onPlay={() => {
+          if (!isLiveKitConnected) setVoiceState("speaking");
         }}
-        onError={() => {
-          console.warn("Audio tag error");
-          setVoiceState("idle");
+        onEnded={() => {
+          if (!isLiveKitConnected) setVoiceState("idle");
         }}
         className="hidden"
       />
@@ -527,12 +436,19 @@ export default function DukaanSaathiVoicePage() {
       <header className="h-16 border-b border-slate-800/80 px-6 flex items-center justify-between bg-[#070b14]/80 backdrop-blur-md z-20 shrink-0">
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-blue-500/10 border border-sky-500/30">
-            <span className="h-2 w-2 rounded-full bg-sky-400 animate-pulse" />
+            <span
+              className={`h-2 w-2 rounded-full ${
+                isLiveKitConnected
+                  ? "bg-emerald-400 animate-pulse"
+                  : "bg-sky-400 animate-pulse"
+              }`}
+            />
             <span className="text-sm font-bold tracking-tight text-sky-300">
               दुकान साथी
             </span>
-            <span className="text-[11px] font-mono uppercase bg-blue-500/20 text-sky-200 px-1.5 py-0.5 rounded">
-              Voice Mode
+            <span className="text-[11px] font-mono uppercase bg-blue-500/20 text-sky-200 px-1.5 py-0.5 rounded flex items-center gap-1">
+              <Radio className="w-3 h-3" />
+              {isLiveKitConnected ? "LiveKit WebRTC" : "Voice Mode"}
             </span>
           </div>
 
@@ -586,9 +502,9 @@ export default function DukaanSaathiVoicePage() {
                 const newLang = e.target.value;
                 setSelectedLanguage(newLang);
                 langRef.current = newLang;
+                publishLiveKitData({ type: "set_language", language: newLang });
                 const greeting = GREETINGS[newLang] || GREETINGS.hi;
                 setDukaandaarReply(greeting);
-                playDukaandaarVoice(greeting, newLang);
               }}
               className="bg-transparent text-xs font-semibold text-slate-200 focus:outline-none cursor-pointer"
             >
@@ -628,9 +544,8 @@ export default function DukaanSaathiVoicePage() {
 
       {/* Main Screen: 2-Column Grid */}
       <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
-        {/* Left / Center Column: Voice Mode Stage (7 of 12 cols) */}
+        {/* Left / Center Column: LiveKit Voice Stage (7 of 12 cols) */}
         <main className="lg:col-span-7 flex flex-col items-center justify-between p-6 relative overflow-y-auto">
-          {/* Ambient Sky/Blue Aura */}
           <div
             className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-96 h-96 rounded-full blur-[140px] pointer-events-none transition-all duration-700 ${
               voiceState === "listening"
@@ -643,7 +558,6 @@ export default function DukaanSaathiVoicePage() {
             }`}
           />
 
-          {/* Khata Approved Banner */}
           {khataNotification && (
             <div className="w-full max-w-lg mb-2 p-3 bg-emerald-950/70 border border-emerald-500/40 rounded-xl text-emerald-300 text-xs flex items-center gap-2.5 animate-in fade-in duration-300 z-10">
               <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -651,7 +565,6 @@ export default function DukaanSaathiVoicePage() {
             </div>
           )}
 
-          {/* Smart Substitution Banner */}
           {substituteAlert && (
             <div className="w-full max-w-lg mb-4 p-3.5 bg-blue-950/60 border border-sky-500/50 rounded-xl text-xs space-y-1.5 animate-in fade-in duration-300 shadow-lg shadow-blue-950/50 z-10 backdrop-blur-md">
               <div className="flex items-center justify-between">
@@ -683,13 +596,12 @@ export default function DukaanSaathiVoicePage() {
             </div>
           )}
 
-          {/* Center Stage: Component 1 (OrbBloop) when idle/listening/speaking, Component 2 (GeneratingOrb) when performing a task */}
+          {/* Center Stage: Component 1 (OrbBloop) + Component 2 (GeneratingOrb) — UNTOUCHED */}
           <div
             className="relative flex flex-col items-center justify-center my-auto cursor-pointer z-10"
             onClick={toggleVoiceSession}
           >
             <div className="relative flex items-center justify-center h-[260px] w-[260px]">
-              {/* Component 1: OrbBloop — active on idle, listening & speaking (kept mounted for zero WebGPU re-init lag) */}
               <div
                 className={`absolute inset-0 flex items-center justify-center transition-all duration-300 ${
                   voiceState === "thinking"
@@ -700,7 +612,13 @@ export default function DukaanSaathiVoicePage() {
                 <OrbBloop
                   size={250}
                   state={currentBloopState}
-                  audioMode={voiceState === "speaking" ? "file" : "ambient"}
+                  audioMode={
+                    voiceState === "listening"
+                      ? "mic"
+                      : voiceState === "speaking"
+                      ? "file"
+                      : "ambient"
+                  }
                   audioElement={audioPlayerRef}
                   bloopColorMain={orbColors.main}
                   bloopColorLow={orbColors.low}
@@ -712,7 +630,6 @@ export default function DukaanSaathiVoicePage() {
                 />
               </div>
 
-              {/* Component 2: GeneratingOrb — active while performing a task (checking stock, adding items, updating Khata, generating QR) */}
               <div
                 className={`absolute inset-0 flex items-center justify-center transition-all duration-300 ${
                   voiceState === "thinking"
@@ -745,7 +662,6 @@ export default function DukaanSaathiVoicePage() {
               </div>
             </div>
 
-            {/* Dynamic Status Pill */}
             <div className="mt-5 flex items-center gap-2 px-4 py-1.5 rounded-full bg-slate-900/90 border border-slate-800 text-xs font-medium backdrop-blur-md">
               <span
                 className={`h-2.5 w-2.5 rounded-full ${
@@ -760,17 +676,17 @@ export default function DukaanSaathiVoicePage() {
               />
               <span className="text-slate-200">
                 {voiceState === "listening"
-                  ? "👂 आप बोलिए, दुकानदार सुन रहा है..."
+                  ? "👂 आप बोलिए, दुकानदार लाइव सुन रहा है (LiveKit WebRTC)..."
                   : voiceState === "speaking"
-                  ? "🗣️ दुकानदार बोल रहा है..."
+                  ? "🗣️ दुकानदार बोल रहा है (बोलकर बीच में रोक सकते हैं)..."
                   : voiceState === "thinking"
                   ? "⚡ स्टॉक व खाते की जांच हो रही है..."
-                  : "ऑर्ब या माइक दबाकर बात शुरू करें (Tap to speak)"}
+                  : "ऑर्ब या बटन दबाकर लाइव वॉइस शुरू करें (Start LiveKit Voice)"}
               </span>
             </div>
           </div>
 
-          {/* Subtitles & Spoken Dialogue Box */}
+          {/* Subtitles */}
           <div className="w-full max-w-xl space-y-2.5 my-3 z-10">
             {userTranscript && (
               <div className="p-3 bg-slate-900/80 border border-slate-800 rounded-xl text-xs flex items-start gap-2.5 backdrop-blur-md">
@@ -791,7 +707,7 @@ export default function DukaanSaathiVoicePage() {
             </div>
           </div>
 
-          {/* Quick Voice Scenarios Pills */}
+          {/* Quick Scenarios */}
           <div className="w-full max-w-xl space-y-2 mt-2 z-10">
             <div className="flex items-center justify-between text-[11px] text-slate-500 uppercase tracking-wider font-semibold">
               <span>त्वरित आवाज परीक्षण (Quick Voice Scenarios)</span>
@@ -815,32 +731,37 @@ export default function DukaanSaathiVoicePage() {
             </div>
           </div>
 
-          {/* Bottom Hands-Free Mic Button */}
+          {/* LiveKit Connect / Disconnect Button */}
           <div className="mt-4 flex items-center gap-3 z-10">
             <button
+              disabled={isConnecting}
               onClick={toggleVoiceSession}
-              className={`flex items-center gap-2.5 px-6 py-2.5 rounded-full font-bold text-xs transition-all shadow-lg ${
-                isSessionActive
+              className={`flex items-center gap-2.5 px-6 py-2.5 rounded-full font-bold text-xs transition-all shadow-lg disabled:opacity-60 ${
+                isLiveKitConnected
                   ? "bg-rose-600 hover:bg-rose-500 text-white shadow-rose-600/30"
                   : "bg-gradient-to-r from-blue-600 to-sky-500 hover:from-blue-500 hover:to-sky-400 text-white shadow-blue-500/30"
               }`}
             >
-              {isSessionActive ? (
+              {isLiveKitConnected ? (
                 <>
                   <MicOff className="w-4 h-4" />
-                  <span>आवाज बंद करें (Stop Voice)</span>
+                  <span>कॉल समाप्त करें (End LiveKit Voice)</span>
                 </>
               ) : (
                 <>
                   <Mic className="w-4 h-4" />
-                  <span>बोलना शुरू करें (Start Hands-Free Voice)</span>
+                  <span>
+                    {isConnecting
+                      ? "कनेक्ट हो रहा है..."
+                      : "लाइव बात शुरू करें (Start LiveKit Voice)"}
+                  </span>
                 </>
               )}
             </button>
           </div>
         </main>
 
-        {/* Right Column: Persistent Live Kirana Cart (5 of 12 cols) */}
+        {/* Right Column: Persistent Live Kirana Cart + Anatomy-Asset Soundbox */}
         <aside className="lg:col-span-5 border-t lg:border-t-0 lg:border-l border-slate-800/80 bg-[#070b14]/80 flex flex-col justify-between p-6 overflow-hidden">
           <div>
             <div className="flex items-center justify-between pb-4 border-b border-slate-800">
@@ -855,7 +776,7 @@ export default function DukaanSaathiVoicePage() {
               </span>
             </div>
 
-            {/* Crafted Anatomy-Asset Isometric Counter Terminal & Soundbox Header */}
+            {/* Crafted Anatomy-Asset Isometric Counter Terminal */}
             <div className="mt-3 p-3 rounded-xl bg-gradient-to-br from-slate-900/90 via-[#080d1a] to-blue-950/30 border border-slate-800/90 flex items-center gap-3.5">
               <img
                 src="/assets/kirana-soundbox.svg"
@@ -866,19 +787,18 @@ export default function DukaanSaathiVoicePage() {
                 <div className="flex items-center gap-1.5">
                   <span className="h-1.5 w-1.5 rounded-full bg-sky-400 animate-pulse" />
                   <span className="text-[10px] font-mono uppercase tracking-wider text-sky-400 font-semibold">
-                    Soundbox + Khata Synced
+                    LiveKit + Khata Synced
                   </span>
                 </div>
                 <p className="text-xs font-semibold text-slate-100 leading-snug">
-                  Live Deterministic Billing
+                  Full-Duplex Deterministic Billing
                 </p>
                 <p className="text-[11px] text-slate-400 leading-snug">
-                  Every voice order writes to Postgres Khata &amp; deducts live catalog stock.
+                  Silero VAD + real-time DB Khata ledger &amp; live catalog stock deduction.
                 </p>
               </div>
             </div>
 
-            {/* Cart Items List */}
             <div className="mt-3 space-y-2.5 max-h-[34vh] overflow-y-auto pr-1">
               {cart.length === 0 ? (
                 <div className="text-center py-8 text-slate-500 text-xs flex flex-col items-center">
@@ -943,7 +863,6 @@ export default function DukaanSaathiVoicePage() {
             </div>
           </div>
 
-          {/* Cart Bottom Summary & Checkout Actions */}
           <div className="pt-4 border-t border-slate-800 space-y-4">
             <div className="space-y-1.5 text-xs">
               <div className="flex justify-between text-slate-400">
@@ -969,7 +888,6 @@ export default function DukaanSaathiVoicePage() {
               </div>
             </div>
 
-            {/* Khata Credit Headroom Progress */}
             <div className="p-3 bg-slate-900/80 rounded-xl border border-slate-800 text-xs space-y-2">
               <div className="flex justify-between text-[11px]">
                 <span className="text-slate-400">
@@ -999,7 +917,6 @@ export default function DukaanSaathiVoicePage() {
               </div>
             </div>
 
-            {/* Settle Actions */}
             <div className="grid grid-cols-2 gap-2.5">
               <Button
                 variant="outline"
@@ -1093,11 +1010,7 @@ export default function DukaanSaathiVoicePage() {
                   }
                 } catch {}
                 setCart([]);
-                playDukaandaarVoice(
-                  "धन्यवाद भैया! ₹" +
-                    paidTotal.toFixed(0) +
-                    " का भुगतान प्राप्त हो गया है।"
-                );
+                publishLiveKitData({ type: "sync_cart", cart: [] });
               }}
               className="w-full bg-gradient-to-r from-blue-600 to-sky-500 hover:from-blue-500 hover:to-sky-400 text-white font-bold text-xs py-3 rounded-xl"
             >
