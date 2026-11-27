@@ -60,7 +60,8 @@ class VoiceUpiSettleRequest(BaseModel):
 
 class LiveKitTokenRequest(BaseModel):
     customer_id: int = 1
-    language: str = "hi"
+    customer_confirmed: bool = False
+    language: str = "auto"
     cart: List[Dict[str, Any]] = []
 
 
@@ -393,6 +394,7 @@ async def create_livekit_token(req: LiveKitTokenRequest):
     identity = f"buyer-{req.customer_id}-{uuid.uuid4().hex[:4]}"
     metadata = json.dumps({
         "customer_id": req.customer_id,
+        "customer_confirmed": req.customer_confirmed,
         "language": req.language,
         "cart": req.cart,
     })

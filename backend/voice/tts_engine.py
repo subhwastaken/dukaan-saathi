@@ -1,17 +1,15 @@
 """
 Hybrid Indic Voice Engine for Dukaan Saathi:
-1. Hindi (hi) & English (en): Local Kokoro-82M ONNX (24kHz studio neural, OGG/Vorbis ~20x smaller than WAV, LRU cached).
-2. Other Indian languages (kn, ta, te, bn, mr, gu, ml, pa):
-   - Primary: Sarvam AI Bulbul v2 (when SARVAM_API_KEY is configured in .env).
-   - Automatic zero-key fallback: Microsoft Edge HD Neural voices.
-3. Emergency fallback: gTTS.
+1. Primary (when USE_SARVAM=true and SARVAM_API_KEY set): Sarvam AI Bulbul v3 over a persistent keep-alive HTTP stream (/text-to-speech/stream, MP3 24kHz, ~285-350ms TTFA, LRU cached).
+2. Local fallback for Hindi (hi) & English (en): Kokoro-82M ONNX (24kHz studio neural, OGG/Vorbis, 100% offline).
+3. Zero-key neural fallback: Microsoft Edge HD Neural voices.
+4. Emergency fallback: gTTS.
 """
 import asyncio
-import base64
 from collections import OrderedDict
 from io import BytesIO
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import AsyncIterator, Optional, Tuple
 
 import edge_tts
 import httpx
@@ -52,6 +50,21 @@ _kokoro_en_voice = None
 _kokoro_load_failed = False
 _audio_cache: "OrderedDict[Tuple[str, str], Tuple[bytes, str, str]]" = OrderedDict()
 _MAX_CACHE = 64
+_sarvam_client: Optional[httpx.AsyncClient] = None
+_sarvam_client_loop: Optional[asyncio.AbstractEventLoop] = None
+
+
+def get_sarvam_client() -> httpx.AsyncClient:
+    """Return a warm keep-alive AsyncClient bound to the active event loop."""
+    global _sarvam_client, _sarvam_client_loop
+    loop = asyncio.get_running_loop()
+    if _sarvam_client is None or _sarvam_client.is_closed or _sarvam_client_loop is not loop:
+        _sarvam_client = httpx.AsyncClient(
+            timeout=8.0,
+            limits=httpx.Limits(max_keepalive_connections=4, max_connections=8),
+        )
+        _sarvam_client_loop = loop
+    return _sarvam_client
 
 
 def _get_kokoro():
@@ -117,34 +130,61 @@ def _synthesize_kokoro_sync(text: str, lang: str) -> Optional[Tuple[bytes, str]]
     return buf.getvalue(), f"Kokoro82M-Local-{kokoro_lang}"
 
 
-async def _synthesize_sarvam(text: str, lang: str) -> Optional[Tuple[bytes, str]]:
-    if not settings.USE_SARVAM:
-        return None
+async def stream_sarvam_tts(text: str, lang: str = "hi") -> AsyncIterator[bytes]:
+    """Stream MP3 audio chunks from Sarvam Bulbul v3 over a persistent keep-alive client (~300ms TTFA)."""
+    clean_text = text.strip()
+    if not clean_text or not settings.USE_SARVAM:
+        return
     api_key = (settings.SARVAM_API_KEY or "").strip()
-    target_lang = SARVAM_LANG_MAP.get(lang)
+    lang_code = (lang or "hi").lower().split("-")[0]
+    target_lang = SARVAM_LANG_MAP.get(lang_code)
     if not api_key or not target_lang:
-        return None
+        return
 
-    async with httpx.AsyncClient(timeout=8.0) as client:
-        resp = await client.post(
-            "https://api.sarvam.ai/text-to-speech",
-            headers={
-                "api-subscription-key": api_key,
-                "Content-Type": "application/json",
-            },
-            json={
-                "inputs": [text[:500]],
-                "target_language_code": target_lang,
-                "speaker": "shubh",
-                "model": "bulbul:v3",
-                "pace": 1.05,
-                "speech_sample_rate": 24000,
-            },
-        )
-        if resp.status_code == 200:
-            audios = resp.json().get("audios") or []
-            if audios:
-                return base64.b64decode(audios[0]), f"Sarvam-Bulbul-v3-{target_lang}"
+    cache_key = (lang_code, clean_text)
+    cached = _audio_cache.get(cache_key)
+    if cached and cached[1] == "audio/mpeg" and cached[0]:
+        _audio_cache.move_to_end(cache_key)
+        yield cached[0]
+        return
+
+    client = get_sarvam_client()
+    collected: list[bytes] = []
+    async with client.stream(
+        "POST",
+        "https://api.sarvam.ai/text-to-speech/stream",
+        headers={
+            "api-subscription-key": api_key,
+            "Content-Type": "application/json",
+        },
+        json={
+            "text": clean_text[:500],
+            "target_language_code": target_lang,
+            "speaker": "shubh",
+            "model": "bulbul:v3",
+            "pace": 1.05,
+            "speech_sample_rate": 24000,
+            "output_audio_codec": "mp3",
+        },
+    ) as resp:
+        if resp.status_code != 200:
+            return
+        async for chunk in resp.aiter_bytes(2048):
+            if chunk:
+                collected.append(chunk)
+                yield chunk
+
+    if collected:
+        _audio_cache[cache_key] = (b"".join(collected), "audio/mpeg", f"Sarvam-Bulbul-v3-{target_lang}")
+        if len(_audio_cache) > _MAX_CACHE:
+            _audio_cache.popitem(last=False)
+
+
+async def _synthesize_sarvam(text: str, lang: str) -> Optional[Tuple[bytes, str]]:
+    chunks = [chunk async for chunk in stream_sarvam_tts(text, lang)]
+    if chunks:
+        target_lang = SARVAM_LANG_MAP.get((lang or "hi").lower().split("-")[0], "hi-IN")
+        return b"".join(chunks), f"Sarvam-Bulbul-v3-{target_lang}"
     return None
 
 
@@ -169,7 +209,7 @@ async def synthesize_speech(text: str, lang: str = "hi") -> Tuple[bytes, str, st
         try:
             sarvam_res = await _synthesize_sarvam(clean_text, lang_code)
             if sarvam_res and len(sarvam_res[0]) > 0:
-                result = (sarvam_res[0], "audio/wav", sarvam_res[1])
+                result = (sarvam_res[0], "audio/mpeg", sarvam_res[1])
         except Exception:
             pass
 

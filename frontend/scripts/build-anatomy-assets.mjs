@@ -1,6 +1,6 @@
 // Dukaan Saathi — Crafted Isometric Spot Asset (anatomy-asset kit)
 // Object: Kirana Voice Soundbox + Stitched Khata Ledger on a bevelled counter tray.
-// Ground: #05070e (matches Dukaan Saathi obsidian canvas) | Brand Accent: #1a80ff (matches OrbBloop).
+// Ground: #F7FAFF (luminous light pearl-glass) | Accents: Royal Indigo #4F46E5 + Electric Blue #2563EB + Warm Saffron #F97316.
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -12,8 +12,11 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT_DIR = join(HERE, "..", "public", "assets");
 mkdirSync(OUT_DIR, { recursive: true });
 
-const PAPER = "#05070e";
-const BRAND = "#1a80ff";
+const PAPER = "#F7FAFF";
+const BRAND = "#4F46E5";
+const RING = "#2563EB";
+const SAFFRON = "#F97316";
+const RUBBER = "#94A3B8";
 const W = 320;
 const H = 320;
 const PAD = 18;
@@ -43,6 +46,8 @@ const depth = ([x, y, z = 0]) => k.depthOf([x, y, z], P);
 const byDepth = (items, key = (i) => i) =>
   [...items].sort((p, q) => depth(key(p)) - depth(key(q)));
 const brand = (svg) => `<g class="ac-brand">${svg}</g>`;
+const ring = (svg) => `<g class="ac-ring">${svg}</g>`;
+const saffron = (svg) => `<g class="ac-saffron">${svg}</g>`;
 const rubber = (svg) => `<g class="ac-rubber">${svg}</g>`;
 const screws = (pts, z, ring = 1.3) =>
   L(pts.map(([x, y]) => k.ring(x, y, ring, z, P, 14)).join(""), { tone: "lo" }) +
@@ -99,10 +104,10 @@ function buildKhataLedger() {
     .join("");
   out.push(S(k.slabOf(PAGES, 1.6, 8.4, P, 3), { tone: "hi", inner: pageSeams }));
 
-  // Brand blue ribbon bookmark emerging gently from front edge
+  // Warm saffron ribbon bookmark emerging gently from front edge
   const ribbon = { x: -24, y: 20, w: 4.2, d: 8.5, r: 0.6 };
   out.push(
-    brand(
+    saffron(
       a.amSlide(
         S(k.slabOf(ribbon, 5.2, 0.9, P, 2), { tone: "lit", crease: "none" }),
         [0, 1.8, 0],
@@ -185,17 +190,17 @@ function buildSoundbox() {
   }
   out.push(D(grilleDots, { size: 0.65 }));
 
-  // Brand sky-blue pulsing acoustic ring around speaker hub (signature motion!)
+  // Royal-blue pulsing acoustic ring around speaker hub (signature motion!)
   out.push(
-    brand(
+    ring(
       a.amPulse(
         L(k.ring(spkX, spkY, 11.4, topZ + 1.35, P, 32), { tone: "lit" }),
-        { min: 0.35, period: 2600 }
+        { min: 0.4, period: 2600 }
       )
     )
   );
 
-  // Volume rotary knob (knurled cylinder in brand blue) on front-left corner of top deck
+  // Volume rotary knob (knurled cylinder in royal indigo) on front-left corner of top deck
   const knobX = BOX.x + 7.5;
   const knobY = BOX.y + BOX.d - 8.5;
   out.push(S(k.cylinder(knobX, knobY, 4.2, topZ, 1.2, P, 20), { tone: "lo" }));
@@ -211,15 +216,15 @@ function buildSoundbox() {
     })
   );
 
-  // Blinking status LED beside knob (brand blue)
+  // Blinking warm saffron status LED beside knob
   const ledX = BOX.x + 15.5;
   const ledY = BOX.y + BOX.d - 7.5;
   out.push(S(k.cylinder(ledX, ledY, 1.8, topZ, 0.7, P, 14), { tone: "lo" }));
   out.push(
-    brand(
+    saffron(
       a.amBlink(
         S(k.cylinder(ledX, ledY, 1.2, topZ + 0.7, 0.9, P, 12), { tone: "lit", crease: "none" }),
-        { period: 3000, min: 0.2 }
+        { period: 3000, min: 0.25 }
       )
     )
   );
@@ -275,11 +280,18 @@ const svg = a.assetSvg({
   width: W,
   height: H,
   label:
-    "An isometric Indian Kirana Voice Soundbox with an acrylic UPI QR standee and pulsing sky-blue acoustic ring beside a stitched Khata ledger on a bevelled counter tray.",
+    "An isometric light pearl-glass Indian Kirana Voice Soundbox with a royal-indigo UPI QR standee, pulsing royal-blue acoustic ring, and warm saffron LED beside a stitched Khata ledger on a bevelled counter tray.",
   body,
   paper: PAPER,
-  accents: { brand: BRAND, rubber: "#07090f" },
-  weight: 0.55,
+  theme: "light",
+  tint: 0.75,
+  accents: {
+    brand: BRAND,
+    ring: { hex: RING, mode: "ink" },
+    saffron: SAFFRON,
+    rubber: RUBBER,
+  },
+  weight: 0.6,
   id: "kirana-soundbox",
 });
 

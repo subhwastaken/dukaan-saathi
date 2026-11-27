@@ -201,33 +201,44 @@ export default function VendorDashboard() {
   const todayRazorpay = paidOrders.reduce((sum, o) => sum + (o.upfront_razorpay_amount || o.total_amount), 0);
 
   return (
-    <div className="min-h-screen bg-[#05070e] text-slate-100 flex flex-col font-sans selection:bg-blue-500/20 selection:text-sky-400">
+    <div className="min-h-screen relative overflow-x-clip bg-gradient-to-br from-[#FAFCFF] via-[#F2F6FE] to-[#E8EFFC] text-[#13121E] flex flex-col font-sans selection:bg-indigo-500/15 selection:text-indigo-700">
+      {/* Subtle Sarvam-inspired ambient radial glows */}
+      <div className="pointer-events-none fixed inset-0 overflow-hidden z-0" aria-hidden="true">
+        <div className="absolute -top-24 -left-24 w-[460px] h-[460px] rounded-full bg-[radial-gradient(circle,rgba(249,115,22,0.11)_0%,transparent_68%)]" />
+        <div className="absolute -top-20 right-[-80px] w-[520px] h-[520px] rounded-full bg-[radial-gradient(circle,rgba(79,70,229,0.11)_0%,transparent_68%)]" />
+        <div className="absolute bottom-[-140px] left-1/2 -translate-x-1/2 w-[640px] h-[420px] rounded-full bg-[radial-gradient(circle,rgba(37,99,235,0.08)_0%,transparent_70%)]" />
+      </div>
+
       {/* Top Bar */}
-      <header className="border-b border-slate-800 bg-[#05070e]/80 backdrop-blur-md sticky top-0 z-40">
+      <header className="border-b border-white/80 bg-white/70 backdrop-blur-xl shadow-[0_8px_30px_-14px_rgba(30,32,51,0.08)] sticky top-0 z-40">
         <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
-          <div className="flex items-center space-x-4">
-            <Link href="/" className="text-slate-400 hover:text-white transition-colors">
-              <ArrowLeft className="w-5 h-5" />
+          <div className="flex items-center space-x-3.5">
+            <Link
+              href="/"
+              className="w-9 h-9 rounded-full border border-slate-200/80 bg-white/80 text-slate-600 hover:text-[#13121E] hover:border-indigo-200 hover:bg-white shadow-xs flex items-center justify-center transition-all"
+            >
+              <ArrowLeft className="w-4 h-4" />
             </Link>
             <div>
               <div className="flex items-center gap-2">
-                <span className="font-bold text-white text-base">भैया किराना स्टोर</span>
-                <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-medium">
+                <span className="font-bold text-[#13121E] text-base tracking-tight">भैया किराना स्टोर</span>
+                <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-[#059669] border border-emerald-500/25 font-semibold inline-flex items-center gap-1.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#059669] animate-pulse" />
                   Live Terminal
                 </span>
               </div>
-              <span className="text-xs text-slate-400">Indiranagar 100ft Road, Bengaluru</span>
+              <span className="text-xs text-slate-500">Indiranagar 100ft Road, Bengaluru</span>
             </div>
           </div>
 
-          <div className="flex items-center space-x-3">
+          <div className="flex items-center space-x-2.5">
             {/* Soundbox toggle */}
             <button
               onClick={() => setSoundboxEnabled(!soundboxEnabled)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium border flex items-center gap-1.5 transition-colors ${
+              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border flex items-center gap-1.5 transition-all shadow-xs ${
                 soundboxEnabled
-                  ? "border-blue-500/30 bg-blue-500/10 text-sky-400"
-                  : "border-slate-800 bg-slate-900 text-slate-500"
+                  ? "border-indigo-200/90 bg-indigo-50/90 text-[#4F46E5] hover:bg-indigo-100/80"
+                  : "border-slate-200/90 bg-white/80 text-slate-500 hover:text-slate-700"
               }`}
             >
               {soundboxEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
@@ -236,7 +247,7 @@ export default function VendorDashboard() {
 
             <button
               onClick={fetchData}
-              className="p-2 rounded-lg border border-slate-800 bg-slate-900 text-slate-400 hover:text-white transition-colors"
+              className="w-9 h-9 rounded-full border border-slate-200/80 bg-white/80 text-slate-600 hover:text-[#4F46E5] hover:border-indigo-200 hover:bg-white shadow-xs flex items-center justify-center transition-all"
               title="Refresh"
             >
               <RefreshCw className="w-4 h-4" />
@@ -246,68 +257,76 @@ export default function VendorDashboard() {
       </header>
 
       {/* Main Body */}
-      <main className="max-w-7xl mx-auto px-6 py-8 flex-1 w-full space-y-8">
+      <main className="relative z-10 max-w-7xl mx-auto px-6 py-8 flex-1 w-full space-y-7">
         {/* KPI Strip */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="p-5 rounded-xl border border-slate-800 bg-slate-900/40">
-            <div className="flex items-center justify-between text-xs text-slate-400 mb-2">
+          <div className="p-5 rounded-[24px] bg-white/75 backdrop-blur-md border border-white/90 shadow-[0_12px_36px_-12px_rgba(30,32,51,0.08)] hover:shadow-[0_16px_40px_-12px_rgba(249,115,22,0.14)] transition-all">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-600 mb-3">
               <span>Pending Approvals</span>
-              <AlertTriangle className="w-4 h-4 text-sky-400" />
+              <span className="w-8 h-8 rounded-2xl bg-orange-500/10 border border-orange-500/20 flex items-center justify-center text-[#F97316]">
+                <AlertTriangle className="w-4 h-4" />
+              </span>
             </div>
-            <div className="text-2xl font-bold text-white tabular-nums">{pendingCount} orders</div>
+            <div className="text-2xl font-bold text-[#13121E] tabular-nums tracking-tight">{pendingCount} orders</div>
             <span className="text-[11px] text-slate-500 mt-1 block">Awaiting 1-tap sign-off</span>
           </div>
 
-          <div className="p-5 rounded-xl border border-slate-800 bg-slate-900/40">
-            <div className="flex items-center justify-between text-xs text-slate-400 mb-2">
+          <div className="p-5 rounded-[24px] bg-white/75 backdrop-blur-md border border-white/90 shadow-[0_12px_36px_-12px_rgba(30,32,51,0.08)] hover:shadow-[0_16px_40px_-12px_rgba(244,63,94,0.12)] transition-all">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-600 mb-3">
               <span>Total Outstanding Udhaar</span>
-              <DollarSign className="w-4 h-4 text-rose-400" />
+              <span className="w-8 h-8 rounded-2xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center text-rose-600">
+                <DollarSign className="w-4 h-4" />
+              </span>
             </div>
-            <div className="text-2xl font-bold text-rose-400 tabular-nums">₹{totalUdhaar.toFixed(2)}</div>
+            <div className="text-2xl font-bold text-rose-600 tabular-nums tracking-tight">₹{totalUdhaar.toFixed(2)}</div>
             <span className="text-[11px] text-slate-500 mt-1 block">Deterministic Khata balance</span>
           </div>
 
-          <div className="p-5 rounded-xl border border-slate-800 bg-slate-900/40">
-            <div className="flex items-center justify-between text-xs text-slate-400 mb-2">
+          <div className="p-5 rounded-[24px] bg-white/75 backdrop-blur-md border border-white/90 shadow-[0_12px_36px_-12px_rgba(30,32,51,0.08)] hover:shadow-[0_16px_40px_-12px_rgba(5,150,105,0.14)] transition-all">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-600 mb-3">
               <span>Today&apos;s Razorpay UPI</span>
-              <ShieldCheck className="w-4 h-4 text-emerald-400" />
+              <span className="w-8 h-8 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-[#059669]">
+                <ShieldCheck className="w-4 h-4" />
+              </span>
             </div>
-            <div className="text-2xl font-bold text-emerald-400 tabular-nums">₹{todayRazorpay.toFixed(2)}</div>
+            <div className="text-2xl font-bold text-[#059669] tabular-nums tracking-tight">₹{todayRazorpay.toFixed(2)}</div>
             <span className="text-[11px] text-slate-500 mt-1 block">Instant test captures</span>
           </div>
 
-          <div className="p-5 rounded-xl border border-slate-800 bg-slate-900/40">
-            <div className="flex items-center justify-between text-xs text-slate-400 mb-2">
+          <div className="p-5 rounded-[24px] bg-white/75 backdrop-blur-md border border-white/90 shadow-[0_12px_36px_-12px_rgba(30,32,51,0.08)] hover:shadow-[0_16px_40px_-12px_rgba(79,70,229,0.15)] transition-all">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-600 mb-3">
               <span>BAND Multi-Agent Bus</span>
-              <Activity className="w-4 h-4 text-sky-400" />
+              <span className="w-8 h-8 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-[#4F46E5]">
+                <Activity className="w-4 h-4" />
+              </span>
             </div>
-            <div className="text-2xl font-bold text-white tabular-nums">3 Active Peers</div>
+            <div className="text-2xl font-bold text-[#13121E] tabular-nums tracking-tight">3 Active Peers</div>
             <span className="text-[11px] text-slate-500 mt-1 block">Buyer • Lyzr • Settlement</span>
           </div>
         </div>
 
         {/* Quick Voice Simulator Bar */}
-        <div className="p-4 rounded-xl border border-slate-800 bg-slate-900/60 flex flex-col md:flex-row items-center justify-between gap-4">
-          <div className="flex items-center gap-3 w-full md:w-auto">
-            <div className="h-8 w-8 rounded-lg bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-sky-400 flex-shrink-0">
+        <div className="p-4 rounded-[24px] bg-white/80 backdrop-blur-md border border-white/90 shadow-[0_12px_36px_-12px_rgba(30,32,51,0.08)] flex flex-col md:flex-row items-center justify-between gap-3.5">
+          <div className="flex items-center gap-3 w-full md:w-auto flex-1">
+            <div className="h-10 w-10 rounded-full bg-gradient-to-br from-[#4F46E5] to-[#2563EB] flex items-center justify-center text-white shadow-[0_6px_16px_-4px_rgba(79,70,229,0.45)] flex-shrink-0">
               <Mic className="w-4 h-4" />
             </div>
-            <div className="flex-1 md:w-96">
+            <div className="flex-1 max-w-xl">
               <input
                 type="text"
                 value={customTranscript}
                 onChange={(e) => setCustomTranscript(e.target.value)}
                 placeholder="Type or speak Indic order (e.g. 2 kilo cheeni...)"
-                className="w-full bg-[#05070e] border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                className="w-full bg-white/95 border border-slate-200/90 rounded-full px-4 py-2 text-xs text-[#13121E] placeholder-slate-400 focus:outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/15 shadow-xs transition-all"
               />
             </div>
           </div>
 
-          <div className="flex items-center gap-3 w-full md:w-auto justify-end">
+          <div className="flex items-center gap-2.5 w-full md:w-auto justify-end">
             <select
               value={customPayment}
               onChange={(e) => setCustomPayment(e.target.value)}
-              className="bg-[#05070e] border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-300 focus:outline-none"
+              className="bg-white/95 border border-slate-200/90 rounded-full px-3.5 py-2 text-xs font-medium text-slate-700 focus:outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/15 shadow-xs"
             >
               <option value="udhaar">Pay Later (Udhaar)</option>
               <option value="razorpay_test">Pay Now (Razorpay UPI)</option>
@@ -316,7 +335,7 @@ export default function VendorDashboard() {
             <button
               onClick={handleTriggerVoiceSimulation}
               disabled={isSimulating}
-              className="px-4 py-1.5 bg-blue-500 hover:bg-sky-400 text-white font-medium text-xs rounded-lg transition-colors flex items-center gap-1.5 disabled:opacity-50"
+              className="px-4 py-2 rounded-full bg-gradient-to-r from-[#4F46E5] to-[#2563EB] hover:from-[#4338CA] hover:to-[#1D4ED8] text-white font-semibold text-xs shadow-[0_8px_20px_-6px_rgba(37,99,235,0.5)] transition-all flex items-center gap-1.5 disabled:opacity-50"
             >
               <Send className="w-3.5 h-3.5" />
               {isSimulating ? "Negotiating..." : "Simulate Spoken Voice Note"}
@@ -325,35 +344,43 @@ export default function VendorDashboard() {
         </div>
 
         {/* Navigation Tabs */}
-        <div className="flex items-center space-x-2 border-b border-slate-800 pb-2">
+        <div className="inline-flex flex-wrap items-center gap-1.5 p-1.5 rounded-full bg-white/75 backdrop-blur-md border border-white/90 shadow-[0_10px_28px_-12px_rgba(30,32,51,0.08)]">
           <button
             onClick={() => setActiveTab("orders")}
-            className={`px-4 py-2 text-xs font-semibold rounded-lg transition-colors ${
-              activeTab === "orders" ? "bg-zinc-800 text-white" : "text-slate-400 hover:text-slate-200"
+            className={`px-4 py-2 text-xs font-semibold rounded-full transition-all ${
+              activeTab === "orders"
+                ? "bg-[#4F46E5] text-white shadow-[0_6px_16px_-4px_rgba(79,70,229,0.45)]"
+                : "text-slate-600 hover:text-[#13121E] hover:bg-white/80"
             }`}
           >
             Approval Queue ({orders.length})
           </button>
           <button
             onClick={() => setActiveTab("band")}
-            className={`px-4 py-2 text-xs font-semibold rounded-lg transition-colors ${
-              activeTab === "band" ? "bg-zinc-800 text-white" : "text-slate-400 hover:text-slate-200"
+            className={`px-4 py-2 text-xs font-semibold rounded-full transition-all ${
+              activeTab === "band"
+                ? "bg-[#4F46E5] text-white shadow-[0_6px_16px_-4px_rgba(79,70,229,0.45)]"
+                : "text-slate-600 hover:text-[#13121E] hover:bg-white/80"
             }`}
           >
             BAND Live Multi-Agent Log
           </button>
           <button
             onClick={() => setActiveTab("ledger")}
-            className={`px-4 py-2 text-xs font-semibold rounded-lg transition-colors ${
-              activeTab === "ledger" ? "bg-zinc-800 text-white" : "text-slate-400 hover:text-slate-200"
+            className={`px-4 py-2 text-xs font-semibold rounded-full transition-all ${
+              activeTab === "ledger"
+                ? "bg-[#4F46E5] text-white shadow-[0_6px_16px_-4px_rgba(79,70,229,0.45)]"
+                : "text-slate-600 hover:text-[#13121E] hover:bg-white/80"
             }`}
           >
             Kirana Khata ({customers.length})
           </button>
           <button
             onClick={() => setActiveTab("catalog")}
-            className={`px-4 py-2 text-xs font-semibold rounded-lg transition-colors ${
-              activeTab === "catalog" ? "bg-zinc-800 text-white" : "text-slate-400 hover:text-slate-200"
+            className={`px-4 py-2 text-xs font-semibold rounded-full transition-all ${
+              activeTab === "catalog"
+                ? "bg-[#4F46E5] text-white shadow-[0_6px_16px_-4px_rgba(79,70,229,0.45)]"
+                : "text-slate-600 hover:text-[#13121E] hover:bg-white/80"
             }`}
           >
             Kirana Catalog ({catalog.length} SKUs)
@@ -366,7 +393,7 @@ export default function VendorDashboard() {
             {/* Orders List */}
             <div className="lg:col-span-5 space-y-3">
               {orders.length === 0 ? (
-                <div className="p-8 text-center text-slate-500 text-xs border border-dashed border-slate-800 rounded-xl">
+                <div className="p-8 text-center text-slate-500 text-xs border border-dashed border-indigo-200/80 bg-white/60 backdrop-blur-sm rounded-[24px]">
                   No orders recorded yet. Click &quot;Simulate Spoken Voice Note&quot; above to create one.
                 </div>
               ) : (
@@ -374,31 +401,31 @@ export default function VendorDashboard() {
                   <div
                     key={o.id}
                     onClick={() => setSelectedOrder(o)}
-                    className={`p-4 rounded-xl border cursor-pointer transition-all ${
+                    className={`p-4 rounded-2xl border cursor-pointer transition-all backdrop-blur-md ${
                       selectedOrder?.id === o.id
-                        ? "border-blue-500/50 bg-slate-900/80 shadow-md"
-                        : "border-slate-800/80 bg-slate-900/30 hover:border-zinc-700"
+                        ? "border-indigo-400/80 bg-white/95 shadow-[0_12px_32px_-10px_rgba(79,70,229,0.18)] ring-1 ring-indigo-500/15"
+                        : "border-white/90 bg-white/70 hover:bg-white/90 hover:border-indigo-200/80 shadow-[0_8px_24px_-12px_rgba(30,32,51,0.07)]"
                     }`}
                   >
                     <div className="flex items-center justify-between mb-1.5">
-                      <span className="font-semibold text-white text-sm">Order #{o.id}</span>
-                      <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full uppercase ${
-                        o.status === "awaiting_approval" ? "bg-blue-500/10 text-sky-400 border border-blue-500/20" :
-                        o.status === "counter_offered" ? "bg-rose-500/10 text-rose-400 border border-rose-500/20" :
-                        o.status === "paid" || o.status === "on_credit" ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20" :
-                        "bg-zinc-800 text-slate-400"
+                      <span className="font-bold text-[#13121E] text-sm">Order #{o.id}</span>
+                      <span className={`text-[10px] font-semibold px-2.5 py-0.5 rounded-full uppercase tracking-wide ${
+                        o.status === "awaiting_approval" ? "bg-orange-500/10 text-[#D97706] border border-orange-500/25" :
+                        o.status === "counter_offered" ? "bg-rose-500/10 text-rose-600 border border-rose-500/25" :
+                        o.status === "paid" || o.status === "on_credit" ? "bg-emerald-500/10 text-[#059669] border border-emerald-500/25" :
+                        "bg-slate-100 text-slate-600 border border-slate-200"
                       }`}>
                         {o.status.replace("_", " ")}
                       </span>
                     </div>
 
-                    <div className="text-xs text-slate-400 mb-2 truncate">
+                    <div className="text-xs text-slate-600 mb-2.5 truncate">
                       👤 {o.customer_name} • 📞 {o.customer_phone}
                     </div>
 
-                    <div className="flex items-center justify-between text-xs pt-2 border-t border-slate-800/60">
-                      <span className="text-slate-500">Total: <strong className="text-slate-200 tabular-nums">₹{o.total_amount.toFixed(2)}</strong></span>
-                      <span className="text-slate-500 font-mono text-[11px]">{o.created_at ? new Date(o.created_at).toLocaleTimeString() : ""}</span>
+                    <div className="flex items-center justify-between text-xs pt-2.5 border-t border-slate-200/70">
+                      <span className="text-slate-500">Total: <strong className="text-[#13121E] tabular-nums">₹{o.total_amount.toFixed(2)}</strong></span>
+                      <span className="text-slate-400 font-mono text-[11px]">{o.created_at ? new Date(o.created_at).toLocaleTimeString() : ""}</span>
                     </div>
                   </div>
                 ))
@@ -408,25 +435,25 @@ export default function VendorDashboard() {
             {/* Selected Order Detail & 1-Tap Action */}
             <div className="lg:col-span-7">
               {selectedOrder ? (
-                <div className="p-6 rounded-2xl border border-slate-800 bg-slate-900/50 space-y-6">
-                  <div className="flex items-center justify-between border-b border-slate-800 pb-4">
+                <div className="p-6 rounded-[24px] bg-white/80 backdrop-blur-md border border-white/90 shadow-[0_12px_36px_-12px_rgba(30,32,51,0.08)] space-y-6">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/75 pb-4">
                     <div>
-                      <h3 className="font-bold text-white text-lg">Order #{selectedOrder.id} Review</h3>
-                      <p className="text-xs text-slate-400">{selectedOrder.customer_name} • Telegram ID: {selectedOrder.customer_id}</p>
+                      <h3 className="font-bold text-[#13121E] text-lg tracking-tight">Order #{selectedOrder.id} Review</h3>
+                      <p className="text-xs text-slate-600">{selectedOrder.customer_name} • Telegram ID: {selectedOrder.customer_id}</p>
                     </div>
 
                     {/* 1-Tap Action Buttons */}
                     <div className="flex items-center space-x-2">
                       <button
                         onClick={() => handleApprove(selectedOrder.id)}
-                        className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                        className="px-4 py-2 bg-[#059669] hover:bg-emerald-700 text-white rounded-full text-xs font-semibold flex items-center gap-1.5 shadow-[0_6px_16px_-4px_rgba(5,150,105,0.4)] transition-all"
                       >
                         <Check className="w-4 h-4" />
                         Approve (स्वीकारें)
                       </button>
                       <button
                         onClick={() => handleReject(selectedOrder.id)}
-                        className="px-3.5 py-2 bg-zinc-800 hover:bg-zinc-700 text-slate-300 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                        className="px-4 py-2 bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-600 border border-slate-200 hover:border-rose-200 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-all"
                       >
                         <X className="w-4 h-4" />
                         Reject
@@ -435,31 +462,31 @@ export default function VendorDashboard() {
                   </div>
 
                   {/* Transcript quote */}
-                  <div className="p-3.5 rounded-xl border border-slate-800/80 bg-[#05070e] text-xs">
-                    <span className="text-slate-500 block text-[11px] mb-1">Spoken Voice Transcript:</span>
-                    <p className="text-slate-200 font-medium italic">&ldquo;{selectedOrder.raw_transcript}&rdquo;</p>
+                  <div className="p-4 rounded-2xl border border-indigo-100/90 bg-indigo-50/45 text-xs">
+                    <span className="text-[#4F46E5] font-semibold block text-[11px] mb-1">Spoken Voice Transcript:</span>
+                    <p className="text-[#13121E] font-medium italic">&ldquo;{selectedOrder.raw_transcript}&rdquo;</p>
                   </div>
 
                   {/* Matched items table */}
                   <div>
-                    <span className="text-xs font-semibold text-slate-300 block mb-2">Finch Matched Line Items:</span>
-                    <div className="rounded-xl border border-slate-800 overflow-hidden">
+                    <span className="text-xs font-semibold text-slate-700 block mb-2.5">Finch Matched Line Items:</span>
+                    <div className="rounded-2xl border border-slate-200/80 bg-white/90 overflow-x-auto">
                       <table className="w-full text-left text-xs">
-                        <thead className="bg-[#05070e] text-slate-400 border-b border-slate-800">
+                        <thead className="bg-[#F4F7FE] text-slate-600 border-b border-slate-200/80">
                           <tr>
-                            <th className="p-2.5">Item</th>
-                            <th className="p-2.5">Qty</th>
-                            <th className="p-2.5">Rate</th>
-                            <th className="p-2.5 text-right">Line Total</th>
+                            <th className="p-3 font-semibold">Item</th>
+                            <th className="p-3 font-semibold">Qty</th>
+                            <th className="p-3 font-semibold">Rate</th>
+                            <th className="p-3 font-semibold text-right">Line Total</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-zinc-800/60">
+                        <tbody className="divide-y divide-slate-200/60">
                           {selectedOrder.items && selectedOrder.items.map((item, idx) => (
-                            <tr key={idx} className="hover:bg-[#05070e]/40">
-                              <td className="p-2.5 font-medium text-slate-200">{item.name}</td>
-                              <td className="p-2.5 text-slate-400 tabular-nums">{item.qty} {item.unit}</td>
-                              <td className="p-2.5 text-slate-400 tabular-nums">₹{item.unit_price}</td>
-                              <td className="p-2.5 text-right font-semibold text-white tabular-nums">₹{item.line_total.toFixed(2)}</td>
+                            <tr key={idx} className="hover:bg-indigo-50/35 transition-colors">
+                              <td className="p-3 font-semibold text-[#13121E]">{item.name}</td>
+                              <td className="p-3 text-slate-600 tabular-nums">{item.qty} {item.unit}</td>
+                              <td className="p-3 text-slate-600 tabular-nums">₹{item.unit_price}</td>
+                              <td className="p-3 text-right font-bold text-[#13121E] tabular-nums">₹{item.line_total.toFixed(2)}</td>
                             </tr>
                           ))}
                         </tbody>
@@ -468,31 +495,31 @@ export default function VendorDashboard() {
                   </div>
 
                   {/* Payment Breakdown Card */}
-                  <div className="grid grid-cols-3 gap-3 p-4 rounded-xl border border-slate-800 bg-[#05070e] text-xs">
+                  <div className="grid grid-cols-3 gap-3 p-4 rounded-2xl border border-slate-200/80 bg-[#F7FAFF] text-xs">
                     <div>
-                      <span className="text-slate-500 block">Total Bill</span>
-                      <span className="font-bold text-white text-base tabular-nums">₹{selectedOrder.total_amount.toFixed(2)}</span>
+                      <span className="text-slate-500 block mb-0.5">Total Bill</span>
+                      <span className="font-bold text-[#13121E] text-base tabular-nums">₹{selectedOrder.total_amount.toFixed(2)}</span>
                     </div>
                     <div>
-                      <span className="text-slate-500 block">Udhaar Added</span>
-                      <span className="font-bold text-sky-400 text-base tabular-nums">₹{selectedOrder.udhaar_amount.toFixed(2)}</span>
+                      <span className="text-slate-500 block mb-0.5">Udhaar Added</span>
+                      <span className="font-bold text-[#D97706] text-base tabular-nums">₹{selectedOrder.udhaar_amount.toFixed(2)}</span>
                     </div>
                     <div>
-                      <span className="text-slate-500 block">Upfront UPI</span>
-                      <span className="font-bold text-emerald-400 text-base tabular-nums">₹{selectedOrder.upfront_razorpay_amount.toFixed(2)}</span>
+                      <span className="text-slate-500 block mb-0.5">Upfront UPI</span>
+                      <span className="font-bold text-[#059669] text-base tabular-nums">₹{selectedOrder.upfront_razorpay_amount.toFixed(2)}</span>
                     </div>
                   </div>
 
                   {/* Razorpay Simulation Button if upfront amount exists */}
                   {selectedOrder.upfront_razorpay_amount > 0 && selectedOrder.status !== "paid" && (
-                    <div className="p-3.5 rounded-xl border border-emerald-500/20 bg-emerald-500/5 flex items-center justify-between text-xs">
+                    <div className="p-4 rounded-2xl border border-emerald-200/90 bg-emerald-50/70 flex flex-wrap items-center justify-between gap-3 text-xs">
                       <div className="space-y-0.5">
-                        <span className="font-medium text-emerald-400 block">Razorpay Test Mode Link Active</span>
-                        <span className="text-slate-400 text-[11px]">{selectedOrder.razorpay_payment_link_url || "https://rzp.io/i/test_mock"}</span>
+                        <span className="font-semibold text-[#059669] block">Razorpay Test Mode Link Active</span>
+                        <span className="text-slate-600 text-[11px]">{selectedOrder.razorpay_payment_link_url || "https://rzp.io/i/test_mock"}</span>
                       </div>
                       <button
                         onClick={() => handleSimulatePayment(selectedOrder.id)}
-                        className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg font-medium text-xs transition-colors"
+                        className="px-4 py-2 bg-[#059669] hover:bg-emerald-700 text-white rounded-full font-semibold text-xs shadow-[0_6px_16px_-4px_rgba(5,150,105,0.35)] transition-all"
                       >
                         Simulate Customer Paid UPI
                       </button>
@@ -500,7 +527,7 @@ export default function VendorDashboard() {
                   )}
                 </div>
               ) : (
-                <div className="p-12 text-center text-slate-500 text-xs border border-slate-800 rounded-xl">
+                <div className="p-12 text-center text-slate-500 text-xs bg-white/70 backdrop-blur-md border border-white/90 shadow-[0_12px_36px_-12px_rgba(30,32,51,0.06)] rounded-[24px]">
                   Select an order on the left to inspect.
                 </div>
               )}
@@ -510,34 +537,36 @@ export default function VendorDashboard() {
 
         {/* Tab 2: BAND Live Multi-Agent Log */}
         {activeTab === "band" && (
-          <div className="p-6 rounded-2xl border border-slate-800 bg-slate-900/40 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+          <div className="p-6 rounded-[24px] bg-white/80 backdrop-blur-md border border-white/90 shadow-[0_12px_36px_-12px_rgba(30,32,51,0.08)] space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/75 pb-4">
               <div>
-                <h3 className="font-bold text-white text-base">BAND Autonomous Message Bus</h3>
-                <p className="text-xs text-slate-400">Chronological peer-to-peer exchange history for Order #{selectedOrder?.id || "Selected"}</p>
+                <h3 className="font-bold text-[#13121E] text-base tracking-tight">BAND Autonomous Message Bus</h3>
+                <p className="text-xs text-slate-600">Chronological peer-to-peer exchange history for Order #{selectedOrder?.id || "Selected"}</p>
               </div>
-              <span className="font-mono text-xs text-emerald-400 bg-emerald-500/10 px-2 py-1 rounded border border-emerald-500/20">
+              <span className="font-mono text-xs text-[#059669] bg-emerald-500/10 px-3 py-1 rounded-full border border-emerald-500/25 font-medium">
                 room: dukaan-saathi-kirana-main
               </span>
             </div>
 
             <div className="space-y-3 font-mono text-xs">
               {bandMessages.length === 0 ? (
-                <div className="p-8 text-center text-slate-500">
+                <div className="p-8 text-center text-slate-500 font-sans">
                   No BAND messages yet for this order. Run a voice simulation to see live exchanges.
                 </div>
               ) : (
                 bandMessages.map((msg, idx) => (
-                  <div key={idx} className="p-4 rounded-xl border border-slate-800 bg-[#05070e] space-y-1.5">
+                  <div key={idx} className="p-4 rounded-2xl border border-slate-200/80 bg-white/90 shadow-xs space-y-2">
                     <div className="flex items-center justify-between text-[11px]">
                       <div className="flex items-center gap-2">
-                        <span className="font-bold text-sky-400">{msg.sender}</span>
-                        <span className="text-slate-500">➔</span>
-                        <span className="font-medium text-slate-300">{msg.recipient}</span>
+                        <span className="font-bold text-[#4F46E5]">{msg.sender}</span>
+                        <span className="text-slate-400">➔</span>
+                        <span className="font-semibold text-[#13121E]">{msg.recipient}</span>
                       </div>
-                      <span className="text-slate-500">{msg.type}</span>
+                      <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 text-[#4F46E5] border border-indigo-100 text-[10px] font-semibold">
+                        {msg.type}
+                      </span>
                     </div>
-                    <pre className="text-slate-300 bg-slate-900/80 p-2.5 rounded-lg overflow-x-auto text-[11px]">
+                    <pre className="text-slate-700 bg-[#F4F7FE] border border-slate-200/70 p-3 rounded-xl overflow-x-auto text-[11px]">
                       {JSON.stringify(msg.payload, null, 2)}
                     </pre>
                   </div>
@@ -549,52 +578,58 @@ export default function VendorDashboard() {
 
         {/* Tab 3: Bahi-Khata Ledger */}
         {activeTab === "ledger" && (
-          <div className="rounded-2xl border border-slate-800 overflow-hidden bg-slate-900/40">
-            <div className="p-5 border-b border-slate-800 flex items-center justify-between">
+          <div className="rounded-[24px] bg-white/80 backdrop-blur-md border border-white/90 shadow-[0_12px_36px_-12px_rgba(30,32,51,0.08)] overflow-hidden">
+            <div className="p-5 border-b border-slate-200/75 flex items-center justify-between">
               <div>
-                <h3 className="font-bold text-white text-base">बही-खाता (Deterministic Customer Ledger)</h3>
-                <p className="text-xs text-slate-400">Strictly computed via Python Decimal: Balance = Sum(Credits) - Sum(Payments)</p>
+                <h3 className="font-bold text-[#13121E] text-base tracking-tight">बही-खाता (Deterministic Customer Ledger)</h3>
+                <p className="text-xs text-slate-600">Strictly computed via Python Decimal: Balance = Sum(Credits) - Sum(Payments)</p>
               </div>
             </div>
 
-            <table className="w-full text-left text-xs">
-              <thead className="bg-[#05070e] text-slate-400 border-b border-slate-800">
-                <tr>
-                  <th className="p-3">Customer</th>
-                  <th className="p-3">Telegram ID</th>
-                  <th className="p-3">Language</th>
-                  <th className="p-3">Credit Limit</th>
-                  <th className="p-3">Current Udhaar</th>
-                  <th className="p-3 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-800/60">
-                {customers.map((c) => (
-                  <tr key={c.id} className="hover:bg-[#05070e]/40">
-                    <td className="p-3 font-semibold text-white">{c.name}</td>
-                    <td className="p-3 text-slate-400 font-mono">{c.telegram_id}</td>
-                    <td className="p-3 text-slate-400 uppercase">{c.preferred_language}</td>
-                    <td className="p-3 text-slate-300 tabular-nums">₹{c.credit_limit.toFixed(2)}</td>
-                    <td className="p-3 font-bold text-rose-400 tabular-nums">₹{c.current_balance.toFixed(2)}</td>
-                    <td className="p-3 text-right">
-                      <button
-                        onClick={() => handleDraftReminder(c.id)}
-                        className="px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-slate-200 text-xs font-medium transition-colors"
-                      >
-                        Draft Reminder
-                      </button>
-                    </td>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#F4F7FE] text-slate-600 border-b border-slate-200/80">
+                  <tr>
+                    <th className="p-3.5 font-semibold">Customer</th>
+                    <th className="p-3.5 font-semibold">Telegram ID</th>
+                    <th className="p-3.5 font-semibold">Language</th>
+                    <th className="p-3.5 font-semibold">Credit Limit</th>
+                    <th className="p-3.5 font-semibold">Current Udhaar</th>
+                    <th className="p-3.5 font-semibold text-right">Action</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-slate-200/60">
+                  {customers.map((c) => (
+                    <tr key={c.id} className="hover:bg-indigo-50/35 transition-colors">
+                      <td className="p-3.5 font-semibold text-[#13121E]">{c.name}</td>
+                      <td className="p-3.5 text-slate-500 font-mono">{c.telegram_id}</td>
+                      <td className="p-3.5">
+                        <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-[#4F46E5] border border-indigo-100 text-[10px] font-semibold uppercase">
+                          {c.preferred_language}
+                        </span>
+                      </td>
+                      <td className="p-3.5 text-slate-700 tabular-nums">₹{c.credit_limit.toFixed(2)}</td>
+                      <td className="p-3.5 font-bold text-rose-600 tabular-nums">₹{c.current_balance.toFixed(2)}</td>
+                      <td className="p-3.5 text-right">
+                        <button
+                          onClick={() => handleDraftReminder(c.id)}
+                          className="px-3.5 py-1.5 rounded-full bg-orange-500/10 hover:bg-orange-500/20 text-[#D97706] border border-orange-500/25 text-xs font-semibold transition-colors"
+                        >
+                          Draft Reminder
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
 
             {/* Reminder Draft Display Modal / Card */}
             {reminderDraft && (
-              <div className="p-4 border-t border-slate-800 bg-[#05070e] space-y-2">
+              <div className="p-5 border-t border-slate-200/80 bg-gradient-to-r from-indigo-50/70 via-white/85 to-orange-50/60 space-y-2.5">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-sky-400 flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5" />
+                  <span className="font-semibold text-[#4F46E5] flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-[#F97316]" />
                     Vendor-Approved Polite Diwali Reminder Draft:
                   </span>
                   <button
@@ -602,12 +637,12 @@ export default function VendorDashboard() {
                       navigator.clipboard.writeText(reminderDraft.text);
                       alert("Copied draft to clipboard!");
                     }}
-                    className="text-xs text-slate-400 hover:text-white flex items-center gap-1"
+                    className="px-3 py-1 rounded-full bg-white border border-slate-200 text-xs font-medium text-slate-600 hover:text-[#4F46E5] hover:border-indigo-200 flex items-center gap-1 transition-all"
                   >
                     <Copy className="w-3.5 h-3.5" /> Copy Message
                   </button>
                 </div>
-                <p className="p-3 rounded-lg border border-slate-800 bg-slate-900 text-xs text-slate-200">
+                <p className="p-3.5 rounded-2xl border border-slate-200/80 bg-white text-xs text-[#13121E] leading-relaxed shadow-xs">
                   {reminderDraft.text}
                 </p>
               </div>
@@ -617,40 +652,42 @@ export default function VendorDashboard() {
 
         {/* Tab 4: Kirana Catalog */}
         {activeTab === "catalog" && (
-          <div className="rounded-2xl border border-slate-800 overflow-hidden bg-slate-900/40">
-            <div className="p-5 border-b border-slate-800 flex items-center justify-between">
+          <div className="rounded-[24px] bg-white/80 backdrop-blur-md border border-white/90 shadow-[0_12px_36px_-12px_rgba(30,32,51,0.08)] overflow-hidden">
+            <div className="p-5 border-b border-slate-200/75 flex items-center justify-between">
               <div>
-                <h3 className="font-bold text-white text-base">Kirana Catalog & Indic Phonetic Aliases</h3>
-                <p className="text-xs text-slate-400">Database read-only prices enforced by Finch indic-kirana-matcher</p>
+                <h3 className="font-bold text-[#13121E] text-base tracking-tight">Kirana Catalog & Indic Phonetic Aliases</h3>
+                <p className="text-xs text-slate-600">Database read-only prices enforced by Finch indic-kirana-matcher</p>
               </div>
             </div>
 
-            <table className="w-full text-left text-xs">
-              <thead className="bg-[#05070e] text-slate-400 border-b border-slate-800">
-                <tr>
-                  <th className="p-3">SKU</th>
-                  <th className="p-3">Product Name</th>
-                  <th className="p-3">Category</th>
-                  <th className="p-3">Unit Rate</th>
-                  <th className="p-3">Stock</th>
-                  <th className="p-3">Phonetic Aliases</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-800/60">
-                {catalog.slice(0, 15).map((item) => (
-                  <tr key={item.id} className="hover:bg-[#05070e]/40">
-                    <td className="p-3 font-mono text-slate-400 text-[11px]">{item.sku_code}</td>
-                    <td className="p-3 font-semibold text-white">{item.name}</td>
-                    <td className="p-3 text-slate-400">{item.category}</td>
-                    <td className="p-3 font-semibold text-slate-200 tabular-nums">₹{item.unit_price}/{item.unit}</td>
-                    <td className="p-3 text-emerald-400 tabular-nums">{item.stock_qty}</td>
-                    <td className="p-3 text-slate-400 text-[11px]">
-                      {item.aliases && item.aliases.slice(0, 4).join(", ")}
-                    </td>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#F4F7FE] text-slate-600 border-b border-slate-200/80">
+                  <tr>
+                    <th className="p-3.5 font-semibold">SKU</th>
+                    <th className="p-3.5 font-semibold">Product Name</th>
+                    <th className="p-3.5 font-semibold">Category</th>
+                    <th className="p-3.5 font-semibold">Unit Rate</th>
+                    <th className="p-3.5 font-semibold">Stock</th>
+                    <th className="p-3.5 font-semibold">Phonetic Aliases</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-slate-200/60">
+                  {catalog.slice(0, 15).map((item) => (
+                    <tr key={item.id} className="hover:bg-indigo-50/35 transition-colors">
+                      <td className="p-3.5 font-mono text-[#4F46E5] text-[11px] font-medium">{item.sku_code}</td>
+                      <td className="p-3.5 font-semibold text-[#13121E]">{item.name}</td>
+                      <td className="p-3.5 text-slate-600">{item.category}</td>
+                      <td className="p-3.5 font-semibold text-[#13121E] tabular-nums">₹{item.unit_price}/{item.unit}</td>
+                      <td className="p-3.5 font-semibold text-[#059669] tabular-nums">{item.stock_qty}</td>
+                      <td className="p-3.5 text-slate-500 text-[11px]">
+                        {item.aliases && item.aliases.slice(0, 4).join(", ")}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
       </main>
