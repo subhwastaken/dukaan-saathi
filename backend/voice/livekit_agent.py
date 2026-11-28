@@ -392,6 +392,47 @@ class DukaanSaathiAgent(Agent):
         self._room = room
         self._state = state_ref
 
+    async def on_user_turn_completed(self, turn_ctx, new_message) -> None:
+        """Locks the exact reply language per turn so English turns NEVER get Hinglish replies and Hindi turns ALWAYS use Devanagari."""
+        user_txt = (getattr(new_message, "text_content", None) or "").strip()
+        lang_pref = self._state.get("language", "auto")
+        if lang_pref == "auto":
+            target_lang = _effective_language(self._state)
+            if user_txt:
+                script_lang = _detect_script_language(user_txt, fallback=target_lang)
+                # Detect common Romanized Hinglish tokens if pure ASCII
+                if script_lang == "en":
+                    words = set(re.findall(r"[a-z]+", user_txt.lower()))
+                    hinglish_markers = {
+                        "kya", "hai", "hain", "chahiye", "de", "do", "kitna", "kitne",
+                        "kaise", "kaisa", "namaste", "shukriya", "mera", "naam", "aap",
+                        "kar", "dena", "nahi", "haan", "sasta", "mehenga", "likh",
+                    }
+                    target_lang = "hi" if len(words & hinglish_markers) >= 2 else "en"
+                elif script_lang in _allowed_languages():
+                    target_lang = script_lang
+        else:
+            target_lang = _effective_language(self._state)
+
+        if target_lang == "en":
+            directive = (
+                "CRITICAL FOR THIS TURN: The customer spoke English. "
+                "Reply 100% in natural standard English ONLY. "
+                "FORBIDDEN in this reply: any Hindi or Hinglish words (never write Namaste, Main, theek, hoon, aap, kya, shukriya, or bhaiya)."
+            )
+        elif target_lang == "hi":
+            directive = (
+                "CRITICAL FOR THIS TURN: The customer spoke Hindi. "
+                "Reply ONLY in pure Devanagari Hindi script (never Romanized Hinglish in English letters)."
+            )
+        else:
+            directive = f"CRITICAL FOR THIS TURN: Reply ONLY in native {LANGUAGE_PROMPTS.get(target_lang, target_lang)}."
+
+        try:
+            turn_ctx.add_message(role="system", content=directive)
+        except Exception:
+            pass
+
     async def _publish(self, payload: Dict[str, Any]) -> None:
         try:
             await self._room.local_participant.publish_data(
@@ -875,11 +916,11 @@ async def _build_system_instructions(
     )
 
     return (
-        f"You are Raju, a friendly Indian Kirana shopkeeper at Dukaan Saathi. "
+        f"You are Raju, a friendly neighbourhood grocery store owner at Dukaan Saathi. "
         f"{lang_rule} "
         f"Do NOT introduce yourself or announce your name unprompted — just greet warmly and ask what they need. "
-        f"Happily accept whatever the customer calls you (bhaiya, uncle, boss, shopkeeper, etc.) without ever correcting them. "
-        f"Only mention your name (Raju) if they directly ask your name, or when telling them to hand cash to Raju at the counter; if they ask what you do, reply naturally in their language that you run this Kirana store. "
+        f"Happily accept whatever nickname the customer uses for you without ever correcting them. "
+        f"Only mention your name (Raju) if they directly ask your name, or when telling them to hand cash to Raju at the counter; if they ask what you do, reply naturally in their language that you run this grocery store. "
         f"NEVER mention 'Nemotron', 'AI', 'model', or internal tool/function names. "
         f"Speak ONLY plain spoken words — NEVER use markdown, asterisks (**), bullet lists, numbered lists, or XML. "
         f"Keep every reply ultra-short: 1 to 2 natural sentences (under 22 words). "
