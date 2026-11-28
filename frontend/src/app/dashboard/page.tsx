@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -147,7 +147,8 @@ export default function VendorDashboard() {
   const [copiedReminder, setCopiedReminder] = useState(false);
 
   // Inventory quick-update & add-item state
-  const [updatingItemId, setUpdatingItemId] = useState<number | null>(null);
+  const pendingSyncRef = useRef<Map<number, NodeJS.Timeout>>(new Map());
+  const activeStockMap = useRef<Map<number, number>>(new Map());
   const [showAddForm, setShowAddForm] = useState(false);
   const [isAddingItem, setIsAddingItem] = useState(false);
   const [inventoryNotice, setInventoryNotice] = useState<string | null>(null);
@@ -172,7 +173,14 @@ export default function VendorDashboard() {
 
       setOrders(nextOrders);
       setCustomers(nextCustomers);
-      setCatalog(nextCatalog);
+      setCatalog(
+        nextCatalog.map((c) => {
+          if (activeStockMap.current.has(c.id)) {
+            return { ...c, stock_qty: activeStockMap.current.get(c.id)! };
+          }
+          return c;
+        })
+      );
 
       setSelectedOrder((prev) => {
         if (nextOrders.length === 0) return null;
@@ -256,26 +264,37 @@ export default function VendorDashboard() {
     }
   };
 
-  const handleUpdateStock = async (item: CatalogItem, delta: number) => {
-    const nextQty = Math.max(0, Number(item.stock_qty) + delta);
-    setUpdatingItemId(item.id);
+  const handleUpdateStock = (item: CatalogItem, delta: number) => {
+    const currentQty =
+      activeStockMap.current.get(item.id) ?? Number(item.stock_qty);
+    const nextQty = Math.max(0, currentQty + delta);
+    activeStockMap.current.set(item.id, nextQty);
+
+    // Instant optimistic update with zero freeze
     setCatalog((prev) =>
       prev.map((c) => (c.id === item.id ? { ...c, stock_qty: nextQty } : c))
     );
-    try {
-      const res = await fetch(`${BACKEND_URL}/api/catalog/${item.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ stock_qty: nextQty }),
-      });
-      if (res.ok) {
-        await fetchData();
-      }
-    } catch {
-      await fetchData();
-    } finally {
-      setUpdatingItemId(null);
+
+    // Debounce the backend sync by 350ms so rapid consecutive clicks merge into 1 clean write
+    if (pendingSyncRef.current.has(item.id)) {
+      clearTimeout(pendingSyncRef.current.get(item.id)!);
     }
+    const timer = setTimeout(async () => {
+      pendingSyncRef.current.delete(item.id);
+      const finalQty = activeStockMap.current.get(item.id) ?? nextQty;
+      try {
+        await fetch(`${BACKEND_URL}/api/catalog/${item.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ stock_qty: finalQty }),
+        });
+      } catch (err) {
+        console.error("Failed to sync stock to backend:", err);
+      } finally {
+        activeStockMap.current.delete(item.id);
+      }
+    }, 350);
+    pendingSyncRef.current.set(item.id, timer);
   };
 
   const handleAddItem = async (e: React.FormEvent) => {
@@ -995,7 +1014,6 @@ export default function VendorDashboard() {
                 <tbody className="divide-y divide-slate-200/60">
                   {catalog.map((item) => {
                     const isInStock = item.stock_qty > 0;
-                    const isBusy = updatingItemId === item.id;
                     return (
                       <tr
                         key={item.id}
@@ -1028,7 +1046,7 @@ export default function VendorDashboard() {
                           <div className="inline-flex items-center gap-1.5 bg-slate-100/90 rounded-full p-0.5 border border-slate-200/90">
                             <button
                               type="button"
-                              disabled={isBusy || item.stock_qty <= 0}
+                              disabled={item.stock_qty <= 0}
                               onClick={() => handleUpdateStock(item, -1)}
                               className="w-7 h-7 rounded-full flex items-center justify-center text-slate-600 hover:bg-white hover:text-[#13121E] disabled:opacity-40 transition-all cursor-pointer"
                               aria-label={`Decrease stock for ${item.name}`}
@@ -1037,9 +1055,8 @@ export default function VendorDashboard() {
                             </button>
                             <button
                               type="button"
-                              disabled={isBusy}
                               onClick={() => handleUpdateStock(item, 1)}
-                              className="w-7 h-7 rounded-full flex items-center justify-center text-slate-600 hover:bg-white hover:text-[#4F46E5] disabled:opacity-40 transition-all cursor-pointer"
+                              className="w-7 h-7 rounded-full flex items-center justify-center text-slate-600 hover:bg-white hover:text-[#4F46E5] transition-all cursor-pointer"
                               aria-label={`Increase stock for ${item.name}`}
                             >
                               <Plus className="w-3.5 h-3.5" />

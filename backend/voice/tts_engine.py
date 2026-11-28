@@ -93,12 +93,11 @@ def _get_kokoro():
             providers=["CPUExecutionProvider"],
         )
         _kokoro_instance = Kokoro.from_session(sess, str(voices_path))
+        # Use hm_omega (Hindi Male voice) directly for authentic Indian English accent (not US/British)
         try:
-            v_hi = _kokoro_instance.get_voice_style("hm_omega")
-            v_en = _kokoro_instance.get_voice_style("bm_george")
-            _kokoro_en_voice = 0.45 * v_hi + 0.55 * v_en
+            _kokoro_en_voice = _kokoro_instance.get_voice_style("hm_omega")
         except Exception:
-            _kokoro_en_voice = "bm_george"
+            _kokoro_en_voice = "hm_omega"
         return _kokoro_instance
     except Exception:
         _kokoro_load_failed = True
@@ -140,11 +139,11 @@ def _synthesize_piper_hindi_sync(text: str) -> Optional[Tuple[bytes, str]]:
 
 
 def warmup_tts():
-    """Pre-load local Kokoro (English) & Piper (Hindi) ONNX models so turn #1 has zero load stall."""
+    """Pre-load local Kokoro (Indian English) & Piper (Hindi) ONNX models so turn #1 has zero load stall."""
     kokoro = _get_kokoro()
     if kokoro is not None:
         try:
-            kokoro.create("Hi", voice=_kokoro_en_voice or "bm_george", speed=1.06, lang="en-gb")
+            kokoro.create("Hi", voice=_kokoro_en_voice or "hm_omega", speed=1.05, lang="en-us")
         except Exception:
             pass
     piper_hi = _get_piper_hindi()
@@ -164,8 +163,9 @@ def _synthesize_kokoro_sync(text: str, lang: str) -> Optional[Tuple[bytes, str]]
         voice = "hm_omega"
         kokoro_lang = "hi"
     else:
-        voice = _kokoro_en_voice if _kokoro_en_voice is not None else "bm_george"
-        kokoro_lang = "en-gb"
+        # Use Indian male voice style (hm_omega) with en-us phonemes for authentic Indian English accent
+        voice = _kokoro_en_voice if _kokoro_en_voice is not None else "hm_omega"
+        kokoro_lang = "en-us"
 
     samples, sample_rate = kokoro.create(text, voice=voice, speed=1.06, lang=kokoro_lang)
     buf = BytesIO()

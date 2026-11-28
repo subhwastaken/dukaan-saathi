@@ -60,9 +60,14 @@ REC_LANG_MAP = {
 }
 
 LANGUAGE_PROMPTS = {
-    "auto": "STRICT LANGUAGE MIRRORING: ALWAYS reply in the EXACT same language as the customer's LATEST message. If the customer speaks English, reply 100% in natural English (NEVER switch to Hindi). If they speak Hindi or Hinglish, reply in natural Devanagari Hindi. If they speak Kannada, Tamil, Telugu, Bengali, Marathi, Gujarati, or Malayalam, reply in that language. Keep replies short (1-2 crisp spoken sentences).",
-    "hi": "Speak ONLY in natural Devanagari Hindi (never Romanized Hinglish). Keep replies short (1-2 crisp spoken sentences).",
-    "en": "Speak ONLY in crisp, warm Indian English. Keep replies short (1-2 crisp spoken sentences).",
+    "auto": (
+        "STRICT LANGUAGE LOCK: "
+        "1. If the customer speaks English (e.g. 'Hello', 'milk', 'what is the price'): You MUST reply 100% in natural Indian English. ABSOLUTELY FORBIDDEN: any Hindi or Hinglish words (never write Namaste, Main, theek, hoon, aap, kya, shukriya, bhaiya). "
+        "2. If the customer speaks Hindi or Hinglish (e.g. 'namaste', 'doodh hai kya', 'दूध चाहिए'): You MUST reply 100% in pure Devanagari Hindi script (e.g. 'दूध उपलब्ध है, आपको कितना चाहिए?'). ABSOLUTELY FORBIDDEN: Romanized Hinglish in English alphabet. "
+        "3. Keep every reply short (1-2 crisp spoken sentences, under 22 words)."
+    ),
+    "hi": "Speak ONLY in pure Devanagari Hindi (never Romanized Hinglish). Keep replies short (1-2 crisp spoken sentences).",
+    "en": "Speak ONLY in natural Indian English. ABSOLUTELY FORBIDDEN: any Hindi or Hinglish words (never write Namaste, Main, theek, hoon, aap, kya, shukriya, or bhaiya). Keep replies short (1-2 crisp spoken sentences).",
     "kn": "Speak ONLY in natural colloquial Kannada script. Keep replies short (1-2 crisp spoken sentences).",
     "ta": "Speak ONLY in natural colloquial Tamil script. Keep replies short (1-2 crisp spoken sentences).",
     "te": "Speak ONLY in natural colloquial Telugu script. Keep replies short (1-2 crisp spoken sentences).",
@@ -79,6 +84,8 @@ def _detect_script_language(text: str, fallback: str = "en") -> str:
         return fallback
     for ch in text:
         cp = ord(ch)
+        if 0x0600 <= cp <= 0x06FF:  # Arabic / Urdu script -> map to Hindi intent
+            return "hi"
         if 0x0900 <= cp <= 0x097F:
             return "mr" if fallback == "mr" else "hi"
         if 0x0C80 <= cp <= 0x0CFF:
@@ -218,6 +225,8 @@ class DukaanIndicSTT(stt.STT):
             return "", None
         model = _get_whisper()
         whisper_lang = lang_code if lang_code in REC_LANG_MAP else None
+        # Biased prompt to anchor Whisper into Hindi Devanagari and English groceries instead of Urdu Arabic
+        initial_prompt = "नमस्ते, मुझे दूध, तेल, चीनी, आटा, दाल चाहिए। Grocery order: milk, oil, sugar, rice, atta, dal, khata, UPI."
         segs, info = model.transcribe(
             io.BytesIO(wav_bytes),
             language=whisper_lang,
@@ -225,10 +234,30 @@ class DukaanIndicSTT(stt.STT):
             best_of=1,
             vad_filter=False,
             condition_on_previous_text=False,
-            initial_prompt="Grocery order: milk, oil, sugar, rice, atta, dal, khata, UPI.",
+            initial_prompt=initial_prompt,
         )
         text = " ".join(s.text.strip() for s in segs).strip()
         detected_short = getattr(info, "language", None)
+        # Faster-Whisper frequently misclassifies spoken Hindi as Urdu ("ur")
+        if detected_short == "ur":
+            detected_short = "hi"
+            # If text is in Perso-Arabic script, re-transcribe forced to Hindi Devanagari
+            if any(0x0600 <= ord(ch) <= 0x06FF for ch in text):
+                try:
+                    segs_hi, _ = model.transcribe(
+                        io.BytesIO(wav_bytes),
+                        language="hi",
+                        beam_size=1,
+                        best_of=1,
+                        vad_filter=False,
+                        condition_on_previous_text=False,
+                        initial_prompt="नमस्ते, मुझे दूध, तेल, चीनी, आटा, दाल चाहिए।",
+                    )
+                    text_hi = " ".join(s.text.strip() for s in segs_hi).strip()
+                    if text_hi:
+                        text = text_hi
+                except Exception:
+                    pass
         if text:
             script_lang = _detect_script_language(text, fallback=detected_short or "en")
             if script_lang != "en" or detected_short not in REC_LANG_MAP:
@@ -286,7 +315,7 @@ def _is_valid_customer_name(name: Optional[str]) -> bool:
     return clean.lower() not in _INVALID_NAMES
 
 
-def _sanitize_spoken_text(text: str) -> str:
+def _sanitize_spoken_text(text: str, target_lang: str = "auto") -> str:
     """Strips leaked tool XML, reasoning tags, markdown bullets, and model self-names before TTS/UI."""
     if not text:
         return ""
@@ -298,6 +327,9 @@ def _sanitize_spoken_text(text: str) -> str:
     s = re.sub(r"\b(?:nvidia\s*)?nemotron\b", "Raju", s, flags=re.IGNORECASE)
     s = s.replace("नेमोट्रॉन", "राजू")
     s = re.sub(r"\s+", " ", s).strip()
+    # Emergency safeguard: If turn was English, convert any leaked Romanized Hinglish greeting to crisp English
+    if target_lang == "en" and re.search(r"\b(namaste|theek hoon|aap kaise|kya lena|shukriya|bhaiya)\b", s, re.IGNORECASE):
+        s = "Hello! I am doing well, thank you. What would you like to buy today?"
     return s
 
 
@@ -307,11 +339,12 @@ class _DukaanTTSStream(tts.ChunkedStream):
         self._engine = tts_engine
 
     async def _run(self, output_emitter: tts.AudioEmitter) -> None:
-        clean_text = _sanitize_spoken_text(self._input_text)
+        eff_lang = _effective_language(self._engine.state_ref)
+        clean_text = _sanitize_spoken_text(self._input_text, target_lang=eff_lang)
         if not clean_text:
             return
         # Always match TTS voice to the actual script of the spoken reply
-        lang = _detect_script_language(clean_text, fallback=_effective_language(self._engine.state_ref))
+        lang = _detect_script_language(clean_text, fallback=eff_lang)
         if settings.USE_SARVAM and (settings.SARVAM_API_KEY or "").strip():
             initialized = False
             try:
@@ -417,14 +450,18 @@ class DukaanSaathiAgent(Agent):
         if target_lang == "en":
             directive = (
                 "CRITICAL FOR THIS TURN: The customer spoke English. "
-                "Reply 100% in natural standard English ONLY. "
-                "FORBIDDEN in this reply: any Hindi or Hinglish words (never write Namaste, Main, theek, hoon, aap, kya, shukriya, or bhaiya)."
+                "Reply 100% in natural Indian English ONLY. "
+                "ABSOLUTELY FORBIDDEN in this reply: any Hindi or Hinglish words (never write Namaste, Main, theek, hoon, aap, kya, shukriya, or bhaiya)."
             )
+            if hasattr(new_message, "content") and isinstance(new_message.content, list):
+                new_message.content = [f"{user_txt}\n[System directive: Reply 100% in natural Indian English. Zero Hindi or Hinglish words.]"]
         elif target_lang == "hi":
             directive = (
                 "CRITICAL FOR THIS TURN: The customer spoke Hindi. "
                 "Reply ONLY in pure Devanagari Hindi script (never Romanized Hinglish in English letters)."
             )
+            if hasattr(new_message, "content") and isinstance(new_message.content, list):
+                new_message.content = [f"{user_txt}\n[System directive: Reply strictly in pure Devanagari Hindi script. No Romanized Hinglish.]"]
         else:
             directive = f"CRITICAL FOR THIS TURN: Reply ONLY in native {LANGUAGE_PROMPTS.get(target_lang, target_lang)}."
 
@@ -906,7 +943,7 @@ async def _build_system_instructions(
     in_stock = ", ".join(c.name for c in items if float(c.stock_qty) > 0) or "none"
     out_stock = ", ".join(c.name for c in items if float(c.stock_qty) <= 0) or "none"
     if language == "auto" and not _sarvam_active():
-        lang_rule = "STRICT LANGUAGE MIRRORING: Only English and Hindi are enabled. Reply 100% in natural English if the customer speaks English, or natural Devanagari Hindi if they speak Hindi/Hinglish. Keep replies short (1-2 crisp spoken sentences)."
+        lang_rule = "STRICT LANGUAGE LOCK: Only English and Hindi are enabled. If the customer speaks English, reply 100% in natural Indian English (ABSOLUTELY FORBIDDEN: any Hindi or Hinglish words). If they speak Hindi or Hinglish, reply in pure Devanagari Hindi. Keep replies short (1-2 crisp spoken sentences)."
     else:
         lang_rule = LANGUAGE_PROMPTS.get(language, LANGUAGE_PROMPTS["auto"])
     customer_ctx = (
@@ -916,8 +953,8 @@ async def _build_system_instructions(
     )
 
     return (
+        f"CRITICAL RULE #1 - LANGUAGE ISOLATION: {lang_rule} "
         f"You are Raju, a friendly neighbourhood grocery store owner at Dukaan Saathi. "
-        f"{lang_rule} "
         f"Do NOT introduce yourself or announce your name unprompted — just greet warmly and ask what they need. "
         f"Happily accept whatever nickname the customer uses for you without ever correcting them. "
         f"Only mention your name (Raju) if they directly ask your name, or when telling them to hand cash to Raju at the counter; if they ask what you do, reply naturally in their language that you run this grocery store. "
@@ -1036,7 +1073,7 @@ async def entrypoint(ctx: JobContext):
         turn_detection="vad",
         allow_interruptions=True,
         min_endpointing_delay=0.55,
-        preemptive_generation=True,
+        preemptive_generation=False,
         max_tool_steps=4,
     )
 
@@ -1058,7 +1095,7 @@ async def entrypoint(ctx: JobContext):
         item = getattr(ev, "item", None)
         if item and getattr(item, "role", "") == "assistant":
             raw_text = getattr(item, "text_content", "") or ""
-            clean_text = _sanitize_spoken_text(raw_text)
+            clean_text = _sanitize_spoken_text(raw_text, target_lang=_effective_language(state_ref))
             if clean_text:
                 asyncio.create_task(publish_ui({"type": "agent_transcript", "text": clean_text}))
 
