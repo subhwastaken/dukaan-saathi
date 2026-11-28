@@ -413,11 +413,28 @@ async def check_voice_razorpay_link_status(link_id: str):
     return await fetch_razorpay_link_status(link_id)
 
 
+@router.get("/config")
+async def get_voice_config():
+    """Returns active voice backend mode and supported languages."""
+    sarvam_enabled = bool(settings.USE_SARVAM and (settings.SARVAM_API_KEY or "").strip())
+    return {
+        "use_sarvam": sarvam_enabled,
+        "supported_languages": (
+            ["auto", "en", "hi", "kn", "ta", "te", "bn", "mr", "gu", "ml"]
+            if sarvam_enabled
+            else ["auto", "en", "hi"]
+        ),
+    }
+
+
 @router.post("/livekit-token")
 async def create_livekit_token(req: LiveKitTokenRequest):
     """Mints a signed LiveKit room token for full-duplex WebRTC voice sessions."""
     import uuid
     from livekit import api as lk_api
+
+    sarvam_enabled = bool(settings.USE_SARVAM and (settings.SARVAM_API_KEY or "").strip())
+    effective_lang = req.language if (sarvam_enabled or req.language in ("auto", "en", "hi")) else "auto"
 
     room_name = f"dukaan-voice-{uuid.uuid4().hex[:8]}"
     cid_label = str(req.customer_id) if req.customer_id is not None else "guest"
@@ -425,7 +442,7 @@ async def create_livekit_token(req: LiveKitTokenRequest):
     metadata = json.dumps({
         "customer_id": req.customer_id,
         "customer_confirmed": bool(req.customer_confirmed and req.customer_id is not None),
-        "language": req.language,
+        "language": effective_lang,
         "cart": req.cart,
     })
 

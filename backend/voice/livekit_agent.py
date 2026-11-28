@@ -98,11 +98,20 @@ def _detect_script_language(text: str, fallback: str = "en") -> str:
     return fallback
 
 
+def _sarvam_active() -> bool:
+    return bool(settings.USE_SARVAM and (settings.SARVAM_API_KEY or "").strip())
+
+
+def _allowed_languages() -> set:
+    return set(REC_LANG_MAP.keys()) if _sarvam_active() else {"en", "hi"}
+
+
 def _effective_language(state_ref: Dict[str, Any]) -> str:
+    allowed = _allowed_languages()
     lang = state_ref.get("language", "auto")
-    if lang == "auto" or lang not in REC_LANG_MAP:
+    if lang == "auto" or lang not in allowed:
         detected = state_ref.get("detected_language", "en")
-        return detected if detected in REC_LANG_MAP else "en"
+        return detected if detected in allowed else "en"
     return lang
 
 
@@ -240,7 +249,8 @@ class DukaanIndicSTT(stt.STT):
         if not text:
             text, detected_short = await asyncio.to_thread(self._transcribe_local_whisper, wav_bytes, lang_code)
 
-        if lang_code == "auto" and detected_short in REC_LANG_MAP:
+        allowed = _allowed_languages()
+        if lang_code == "auto" and detected_short in allowed:
             prev = self._state.get("detected_language")
             self._state["detected_language"] = detected_short
             if self._on_language_detected and detected_short != prev:
@@ -854,7 +864,10 @@ async def _build_system_instructions(
     # Intentionally omit prices from system prompt so Raju NEVER dumps prices unless asked or after adding
     in_stock = ", ".join(c.name for c in items if float(c.stock_qty) > 0) or "none"
     out_stock = ", ".join(c.name for c in items if float(c.stock_qty) <= 0) or "none"
-    lang_rule = LANGUAGE_PROMPTS.get(language, LANGUAGE_PROMPTS["auto"])
+    if language == "auto" and not _sarvam_active():
+        lang_rule = "STRICT LANGUAGE MIRRORING: Only English and Hindi are enabled. Reply 100% in natural English if the customer speaks English, or natural Devanagari Hindi if they speak Hindi/Hinglish. Keep replies short (1-2 crisp spoken sentences)."
+    else:
+        lang_rule = LANGUAGE_PROMPTS.get(language, LANGUAGE_PROMPTS["auto"])
     customer_ctx = (
         f"Active Customer Khata: {cust.name}, Current Khata: {float(balance):.0f} INR, Credit Limit: {float(cust.credit_limit):.0f} INR. "
         if valid_cust
@@ -1019,9 +1032,11 @@ async def entrypoint(ctx: JobContext):
             asyncio.create_task(publish_ui({"type": "user_transcript", "text": msg["text"]}))
             session.generate_reply(user_input=msg["text"])
         elif mtype == "set_language" and msg.get("language"):
-            state_ref["language"] = msg["language"]
-            if msg["language"] in REC_LANG_MAP:
-                state_ref["detected_language"] = msg["language"]
+            requested_lang = msg["language"]
+            if requested_lang == "auto" or requested_lang in _allowed_languages():
+                state_ref["language"] = requested_lang
+                if requested_lang in _allowed_languages():
+                    state_ref["detected_language"] = requested_lang
         elif mtype == "sync_cart" and isinstance(msg.get("cart"), list):
             state_ref["cart"] = msg["cart"]
         elif mtype == "set_customer":

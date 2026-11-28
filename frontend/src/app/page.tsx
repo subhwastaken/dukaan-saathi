@@ -105,6 +105,7 @@ const INITIAL_GREETING =
 
 export default function DukaanSaathiVoicePage() {
   const [selectedLanguage, setSelectedLanguage] = useState("auto");
+  const [useSarvam, setUseSarvam] = useState(true);
   const [detectedLanguage, setDetectedLanguage] = useState<string | null>(null);
   const [voiceState, setVoiceState] = useState<
     "idle" | "listening" | "thinking" | "speaking"
@@ -178,9 +179,24 @@ export default function DukaanSaathiVoicePage() {
       .catch(() => { });
   };
 
-  // Hydrate all customer Khata accounts from DB on mount
+  // Hydrate customer Khata accounts + active voice language capabilities on mount
   useEffect(() => {
     refreshCustomers();
+    fetch(`${BACKEND_URL}/api/voice/config`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((cfg) => {
+        if (cfg && typeof cfg.use_sarvam === "boolean") {
+          setUseSarvam(cfg.use_sarvam);
+          if (
+            !cfg.use_sarvam &&
+            !["auto", "en", "hi"].includes(langRef.current)
+          ) {
+            setSelectedLanguage("auto");
+            langRef.current = "auto";
+          }
+        }
+      })
+      .catch(() => {});
     return () => {
       if (roomRef.current) {
         roomRef.current.disconnect();
@@ -825,15 +841,32 @@ export default function DukaanSaathiVoicePage() {
                 }}
                 className="bg-transparent text-xs font-semibold text-[#13121E] focus:outline-none cursor-pointer max-w-[165px]"
               >
-                {INDIAN_LANGUAGES.map((l) => (
-                  <option
-                    key={l.code}
-                    value={l.code}
-                    className="bg-white text-[#13121E]"
-                  >
-                    {l.name}
-                  </option>
-                ))}
+                {INDIAN_LANGUAGES.map((l) => {
+                  const isRegional = !["auto", "en", "hi"].includes(l.code);
+                  const isDisabled = !useSarvam && isRegional;
+                  const label =
+                    l.code === "auto"
+                      ? useSarvam
+                        ? "Auto (All 9 Languages)"
+                        : "Auto (English & Hindi)"
+                      : isDisabled
+                        ? `${l.name} (Sarvam only)`
+                        : l.name;
+                  return (
+                    <option
+                      key={l.code}
+                      value={l.code}
+                      disabled={isDisabled}
+                      className={
+                        isDisabled
+                          ? "bg-slate-50 text-slate-400"
+                          : "bg-white text-[#13121E]"
+                      }
+                    >
+                      {label}
+                    </option>
+                  );
+                })}
               </select>
             </div>
 
