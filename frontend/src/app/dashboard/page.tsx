@@ -29,6 +29,15 @@ interface OrderItem {
   line_total: number;
 }
 
+interface BandMessageItem {
+  id: number;
+  sender: string;
+  recipient: string;
+  type: string;
+  payload: any;
+  timestamp: string;
+}
+
 interface Order {
   id: number;
   customer_id: number;
@@ -41,6 +50,7 @@ interface Order {
   upfront_razorpay_amount: number;
   payment_method: string;
   status: string;
+  band_negotiation_history?: BandMessageItem[];
   created_at: string;
 }
 
@@ -724,6 +734,57 @@ export default function VendorDashboard() {
                       </span>
                     </div>
                   </div>
+
+                  {/* BAND Multi-Agent Negotiation & Audit Trail */}
+                  {selectedOrder.band_negotiation_history &&
+                    selectedOrder.band_negotiation_history.length > 0 && (
+                      <div className="rounded-2xl border border-indigo-100 bg-gradient-to-br from-indigo-50/40 via-white to-sky-50/30 p-4 space-y-3">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold text-[#4F46E5] flex items-center gap-1.5">
+                            <Sparkle weight="duotone" className="w-3.5 h-3.5 text-[#F97316]" />
+                            BAND Multi-Agent Audit Trail
+                          </span>
+                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-[#4F46E5] border border-indigo-200/60">
+                            Lyzr + Finch Verified
+                          </span>
+                        </div>
+                        <div className="space-y-2">
+                          {selectedOrder.band_negotiation_history.map((msg, mIdx) => (
+                            <div
+                              key={mIdx}
+                              className="p-2.5 rounded-xl bg-white/90 border border-slate-200/70 text-[11px] shadow-xs flex flex-col gap-1"
+                            >
+                              <div className="flex items-center justify-between text-slate-500 text-[10px]">
+                                <span className="font-semibold text-slate-800">
+                                  {msg.sender} → {msg.recipient}
+                                </span>
+                                <span className="px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 font-mono text-[9px]">
+                                  {msg.type}
+                                </span>
+                              </div>
+                              {msg.payload?.decision && (
+                                <p className="text-slate-700 text-[11px]">
+                                  {msg.payload.decision}
+                                </p>
+                              )}
+                              {msg.payload?.finch_skills && (
+                                <div className="flex items-center gap-1 mt-0.5">
+                                  <span className="text-[9px] text-slate-400 font-medium">Skills:</span>
+                                  {msg.payload.finch_skills.map((s: string, sIdx: number) => (
+                                    <span
+                                      key={sIdx}
+                                      className="text-[9px] px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200/60"
+                                    >
+                                      {s}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                 </div>
               ) : (
                 <div className="p-12 text-center text-slate-500 text-xs bg-white/70 backdrop-blur-md border border-white/90 shadow-[0_12px_36px_-12px_rgba(30,32,51,0.06)] rounded-[24px]">

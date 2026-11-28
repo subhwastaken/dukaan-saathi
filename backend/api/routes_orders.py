@@ -55,12 +55,30 @@ async def list_orders(
     res = await session.execute(stmt)
     orders = res.scalars().all()
 
-    # Batch-fetch customers in 1 query instead of N+1
+    # Batch-fetch customers and BAND negotiation history in 1 query each (zero N+1)
     customer_ids = list({o.customer_id for o in orders})
     customers_by_id = {}
     if customer_ids:
         cust_res = await session.execute(select(Customer).where(Customer.id.in_(customer_ids)))
         customers_by_id = {c.id: c for c in cust_res.scalars().all()}
+
+    order_ids = [o.id for o in orders]
+    band_by_order: Dict[int, List[Dict[str, Any]]] = {}
+    if order_ids:
+        band_res = await session.execute(
+            select(BandMessage)
+            .where(BandMessage.order_id.in_(order_ids))
+            .order_by(BandMessage.created_at.asc())
+        )
+        for bm in band_res.scalars().all():
+            band_by_order.setdefault(bm.order_id, []).append({
+                "id": bm.id,
+                "sender": bm.sender_agent,
+                "recipient": bm.recipient_agent,
+                "type": bm.message_type,
+                "payload": bm.payload_json,
+                "timestamp": bm.created_at.isoformat() if bm.created_at else None,
+            })
 
     result = []
     for o in orders:
@@ -78,7 +96,8 @@ async def list_orders(
             "payment_method": o.payment_method,
             "status": o.status,
             "razorpay_payment_link_url": o.razorpay_payment_link_url,
-            "created_at": o.created_at.isoformat() if o.created_at else None
+            "band_negotiation_history": band_by_order.get(o.id, []),
+            "created_at": o.created_at.isoformat() if o.created_at else None,
         })
     return result
 

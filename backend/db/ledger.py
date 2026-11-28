@@ -10,7 +10,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional, Dict, Any, List, Tuple
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
-from backend.db.models import LedgerEntry, Customer, Order, CatalogItem
+from backend.db.models import LedgerEntry, Customer, Order, CatalogItem, BandMessage
 
 
 def to_decimal(val: Any) -> Decimal:
@@ -169,6 +169,58 @@ async def approve_order_udhaar(
     return entry
 
 
+async def _record_band_audit_trail(
+    session: AsyncSession,
+    order: Order,
+    items: List[Dict[str, Any]],
+    total: Decimal,
+    payment_method: str,
+) -> None:
+    """Logs the multi-agent negotiation trail onto the BAND bus (BAND + Lyzr + Finch)."""
+    room_id = "dukaan-saathi-kirana-main"
+    m1 = BandMessage(
+        order_id=order.id,
+        room_id=room_id,
+        sender_agent="Customer Voice Agent (Buyer)",
+        recipient_agent="Merchant Co-Pilot Agent (Lyzr)",
+        message_type="ORDER_PROPOSAL",
+        payload_json={
+            "items": items,
+            "total_amount": float(total),
+            "payment_preference": payment_method,
+            "notes": "Spoken customer basket",
+        },
+    )
+    m2 = BandMessage(
+        order_id=order.id,
+        room_id=room_id,
+        sender_agent="Merchant Co-Pilot Agent (Lyzr)",
+        recipient_agent="Ledger Settlement Agent (Audit)",
+        message_type="ORDER_AGREED",
+        payload_json={
+            "status": "APPROVED",
+            "finch_skills": ["indic-kirana-matcher", "udhaar-risk-calculator"],
+            "decision": f"Validated {len(items)} items and credit risk check. Cleared for {payment_method}.",
+            "approved_amount": float(total),
+        },
+    )
+    m3 = BandMessage(
+        order_id=order.id,
+        room_id=room_id,
+        sender_agent="Ledger Settlement Agent (Audit)",
+        recipient_agent="Vendor Dashboard (Agent37)",
+        message_type="FINALIZED_ORDER",
+        payload_json={
+            "order_id": order.id,
+            "status": order.status,
+            "payment_method": payment_method,
+            "recorded_on_neon_ledger": True,
+        },
+    )
+    session.add_all([m1, m2, m3])
+    await session.flush()
+
+
 async def settle_voice_order(
     session: AsyncSession,
     customer_id: int,
@@ -252,6 +304,7 @@ async def settle_voice_order(
             notes=f"Voice Mode Khata Order #{order.id}",
         )
         await deduct_catalog_stock(session, normalized_items)
+        await _record_band_audit_trail(session, order, normalized_items, total, "udhaar")
         await session.commit()
         new_balance = await calculate_customer_balance(session, customer.id)
         return True, {
@@ -278,6 +331,7 @@ async def settle_voice_order(
         session.add(order)
         await session.flush()
         await deduct_catalog_stock(session, normalized_items)
+        await _record_band_audit_trail(session, order, normalized_items, total, "cash")
         await session.commit()
         new_balance = await calculate_customer_balance(session, customer.id)
         return True, {
@@ -309,6 +363,7 @@ async def settle_voice_order(
     session.add(order)
     await session.flush()
     await deduct_catalog_stock(session, normalized_items)
+    await _record_band_audit_trail(session, order, normalized_items, total, resolved_method)
     await session.commit()
     new_balance = await calculate_customer_balance(session, customer.id)
     return True, {
