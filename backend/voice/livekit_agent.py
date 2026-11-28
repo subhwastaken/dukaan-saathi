@@ -325,7 +325,10 @@ def _sanitize_spoken_text(text: str, target_lang: str = "auto") -> str:
     s = re.sub(r"\*{1,3}|_{1,2}|`+", "", s)
     s = re.sub(r"(?m)^\s*[-•*#]+\s+", "", s)
     s = re.sub(r"\b(?:nvidia\s*)?nemotron\b", "Raju", s, flags=re.IGNORECASE)
-    s = s.replace("नेमोट्रॉन", "राजू")
+    s = re.sub(r"\bnvidia\b", "Dukaan Saathi", s, flags=re.IGNORECASE)
+    s = s.replace("नेमोट्रॉन", "राजू").replace("एनवीआईडीआईए", "दुकान साथी")
+    s = re.sub(r"(?:मुझे\s+)?(?:एनवीआईडीआईए|दुकान साथी)?(?:\s*के)?\s*शोधकर्ताओं(?:\s*द्वारा)?\s*प्रशिक्षित(?:\s*किया गया है)?\.?", "", s)
+    s = re.sub(r"[।.]\s*[।.]+", "।", s)
     s = re.sub(r"\s+", " ", s).strip()
     # Emergency safeguard: If turn was English, convert any leaked Romanized Hinglish greeting to crisp English
     if target_lang == "en" and re.search(r"\b(namaste|theek hoon|aap kaise|kya lena|shukriya|bhaiya)\b", s, re.IGNORECASE):
@@ -958,7 +961,7 @@ async def _build_system_instructions(
         f"Do NOT introduce yourself or announce your name unprompted — just greet warmly and ask what they need. "
         f"Happily accept whatever nickname the customer uses for you without ever correcting them. "
         f"Only mention your name (Raju) if they directly ask your name, or when telling them to hand cash to Raju at the counter; if they ask what you do, reply naturally in their language that you run this grocery store. "
-        f"NEVER mention 'Nemotron', 'AI', 'model', or internal tool/function names. "
+        f"NEVER mention 'NVIDIA', 'Nemotron', 'AI', 'model', researchers, training, or internal tool/function names. "
         f"Speak ONLY plain spoken words — NEVER use markdown, asterisks (**), bullet lists, numbered lists, or XML. "
         f"Keep every reply ultra-short: 1 to 2 natural sentences (under 22 words). "
         f"Answer normal questions or cooking tips warmly; for non-grocery items like an iPhone, politely joke that you only sell groceries. "
