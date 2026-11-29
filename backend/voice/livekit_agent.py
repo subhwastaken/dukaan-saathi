@@ -653,8 +653,9 @@ class DukaanSaathiAgent(Agent):
     @function_tool()
     async def add_to_cart(self, context: RunContext, item_name: str, qty: float = 1.0) -> str:
         """Add an in-stock catalog item to the customer's live cart after checking live stock and broadcast the updated cart to their screen."""
-        if self._state.get("order_status") == "settled":
-            return "Order status is settled and closed. You cannot change it. Ask the customer to talk at the counter."
+        if self._state.get("order_status") == "settled" and not self._state.get("cart"):
+            # Allow starting a brand-new order in the same call while keeping previous settled orders immutable
+            self._state["order_status"] = "open"
         await self._publish({"type": "task_status", "label": "Adding Item"})
         req_qty = float(qty)
         if req_qty <= 0:
@@ -1113,7 +1114,7 @@ Inventory (the ONLY source of truth, with units): In stock: {in_stock}. Out of s
 - "Sab hata do": ask once "पूरा कार्ट खाली कर दूं?", then remove every item after a yes.
 - "Mera cart bolo" or "kitna hua abhi": call get_cart, say at most 4 items and the total.
 - If it is unclear which item they mean, ask.
-- If Order status is settled, the order is closed. You cannot change it. Ask them to talk at the counter.
+- If Order status is settled, the settled order is closed and cannot be changed (ask them to talk at the counter for changes or refunds), though they can start a fresh new order if they want more items.
 
 # CHECKOUT AND PAYMENT
 - Customer says checkout, bill, done, or wants to pay: if the cart is empty, say so and ask what they need. Otherwise call get_cart, say the total, and if no method was named ask: Cash, UPI, Card or Khata?
@@ -1149,10 +1150,10 @@ Inventory (the ONLY source of truth, with units): In stock: {in_stock}. Out of s
 - Is this clear enough to act on, or should I ask one short question?
 - Is it short enough to be spoken, and in the right language?
 
-# EXAMPLES (Hindi shown; follow the language rule above)
+# EXAMPLES (Hindi shown; follow the language rule above; NEVER copy placeholder numbers—always call the tool for real prices/totals)
 Customer: "सौ रुपये की चीनी दे दो"
-Actions: get_item_price("Sugar") → 50 per kg
-You: "चीनी पचास रुपये किलो है। सौ की दो किलो होगी, डाल दूं?"
+Actions: MUST call get_item_price("Madhur Pure Sugar") first → returns live ₹<price>/kg
+You: "चीनी <price> रुपये किलो है। सौ की <qty> किलो होगी, डाल दूं?"
 
 Customer: "एक और मैगी"
 Actions: add_to_cart("Maggi", 1) → success
@@ -1167,8 +1168,8 @@ Actions: check_stock_and_substitute("Surf Excel") → out of stock, Ariel availa
 You: "सर्फ एक्सेल अभी खत्म है। एरियल है, चलेगा?"
 
 Customer: "बिल बना दो"
-Actions: get_cart → total 340
-You: "कुल 340 रुपये हुए। कैश, यूपीआई, कार्ड या खाता?"
+Actions: MUST call get_cart first → returns live ₹<total>
+You: "कुल <total> रुपये हुए। कैश, यूपीआई, कार्ड या खाता?"
 
 Customer: "यूपीआई"
 Actions: request_razorpay_upi → payment not completed
