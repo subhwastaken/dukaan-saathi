@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     NVIDIA_API_KEY_CUSTOMER: str = Field(default="")
     NVIDIA_API_KEY_MERCHANT: str = Field(default="")
     NVIDIA_BASE_URL: str = "https://integrate.api.nvidia.com/v1"
-    NVIDIA_MODEL: str = "nvidia/nemotron-3.5-lightning-30b-a3b"
+    NVIDIA_MODEL: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 
     # Voice STT & TTS: Local Faster-Whisper + Local Kokoro-82M + Sarvam AI (Saarika STT & Bulbul TTS)
     USE_SARVAM: bool = Field(default=True)
