@@ -10,6 +10,7 @@ Replaces brittle browser WebSpeech + raw WebSocket hacks with full-duplex WebRTC
 Run: PYTHONPATH=. python3 backend/voice/livekit_agent.py dev
 """
 import asyncio
+import difflib
 import io
 import json
 import os
@@ -448,6 +449,85 @@ _INVALID_NAMES = {
 _ASK_NAME_MSG = "Ask the customer for their real name before opening or using a Khata account. Never pass 'None' or 'Guest'."
 
 
+_DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
+_PLACEHOLDER_PHONES = {"9876543210", "919876543210", ""}
+
+
+def _extract_digits(val: Optional[str]) -> str:
+    if not val:
+        return ""
+    return "".join(ch for ch in str(val).translate(_DEVANAGARI_DIGITS) if ch.isdigit())
+
+
+def _is_real_phone(phone: Optional[str]) -> bool:
+    d = _extract_digits(phone)
+    return len(d) >= 4 and d not in _PLACEHOLDER_PHONES
+
+
+def _phonetic_key(name: str) -> str:
+    """Folds common Indian English spelling drift so Subharup == Shubharup == Subhroop."""
+    s = re.sub(r"[^a-z]+", "", (name or "").lower())
+    for src, dst in (
+        ("sh", "s"), ("bh", "b"), ("ph", "f"), ("kh", "k"), ("gh", "g"),
+        ("th", "t"), ("dh", "d"), ("ch", "c"), ("oo", "u"), ("uu", "u"),
+        ("ee", "i"), ("ii", "i"), ("aa", "a"), ("v", "w"), ("z", "j"),
+    ):
+        s = s.replace(src, dst)
+    # Collapse consecutive duplicate chars (e.g. 'shubh' -> 'sub')
+    return re.sub(r"(.)\1+", r"\1", s)
+
+
+def _find_matching_customers(
+    all_customers: List[Customer],
+    customer_name: Optional[str] = None,
+    phone_last4: Optional[str] = None,
+) -> List[Customer]:
+    valid = [c for c in all_customers if c.telegram_id != "walkin_guest" and _is_valid_customer_name(c.name)]
+    digits = _extract_digits(phone_last4)[-4:]
+    clean_name = " ".join((customer_name or "").strip().split())
+    q = clean_name.lower()
+    q_ph = _phonetic_key(clean_name)
+
+    if len(digits) == 4:
+        by_phone = [c for c in valid if _is_real_phone(c.phone) and _extract_digits(c.phone).endswith(digits)]
+        if len(by_phone) == 1:
+            return by_phone
+        if len(by_phone) > 1 and q:
+            narrowed = [
+                c for c in by_phone
+                if q in c.name.lower() or c.name.lower() in q or (q_ph and q_ph == _phonetic_key(c.name))
+            ]
+            return narrowed or by_phone
+        if by_phone:
+            return by_phone
+        return []
+
+    if not q:
+        return []
+
+    # 1. Exact case-insensitive match
+    exact = [c for c in valid if q == c.name.lower()]
+    if exact:
+        return exact
+    # 2. Exact phonetic match (Subharup == Shubharup == Shubha Rup)
+    if q_ph:
+        ph_matches = [c for c in valid if _phonetic_key(c.name) == q_ph]
+        if ph_matches:
+            return ph_matches
+    # 3. Substring or high-confidence fuzzy match
+    fuzzy: List[Customer] = []
+    for c in valid:
+        cname = c.name.lower()
+        c_ph = _phonetic_key(c.name)
+        if q in cname or cname in q:
+            fuzzy.append(c)
+        elif difflib.SequenceMatcher(None, q, cname).ratio() >= 0.74:
+            fuzzy.append(c)
+        elif q_ph and c_ph and difflib.SequenceMatcher(None, q_ph, c_ph).ratio() >= 0.78:
+            fuzzy.append(c)
+    return fuzzy
+
+
 def _is_valid_customer_name(name: Optional[str]) -> bool:
     if not isinstance(name, str):
         return False
@@ -852,74 +932,113 @@ class DukaanSaathiAgent(Agent):
         await self._publish({"type": "cart_update", "cart": cart})
         return f"DONE: {msg} Cart total is now ₹{total:.0f}. Confirm briefly to the customer."
 
-    async def _resolve_or_create_customer(self, customer_name: str) -> Dict[str, Any]:
-        """Finds an existing customer by name (case-insensitive) or opens a new Khata account."""
-        if not _is_valid_customer_name(customer_name):
-            raise ValueError(_ASK_NAME_MSG)
-        clean_name = " ".join(customer_name.strip().split())
-        q = clean_name.lower()
-        async with AsyncSessionLocal() as session:
-            all_customers = (await session.execute(select(Customer))).scalars().all()
-            exact = [c for c in all_customers if q == c.name.lower()]
-            matches = exact or [
-                c for c in all_customers
-                if q in c.name.lower() or c.name.lower() in q or (c.phone and q in c.phone)
-            ]
-            if len(matches) > 1:
-                raise ValueError("Multiple customers match that name. Ask for their full name or phone number.")
-            match = matches[0] if matches else None
-            created = False
-            if not match:
-                match = Customer(
-                    telegram_id=f"voice_{uuid.uuid4().hex[:8]}",
-                    name=clean_name.title(),
-                    phone="+919876543210",
-                    preferred_language=_effective_language(self._state),
-                    credit_limit=2000.00,
-                )
-                session.add(match)
-                await session.commit()
-                await session.refresh(match)
-                created = True
-
-            balance = await calculate_customer_balance(session, match.id)
-            info = {
-                "id": match.id,
-                "name": match.name,
-                "phone": match.phone or "+919876543210",
-                "credit_limit": float(match.credit_limit),
-                "current_balance": float(balance),
-                "available_credit": max(0.0, float(match.credit_limit) - float(balance)),
-                "created": created,
-            }
-
+    async def _load_customer_into_state(self, session, cust: Customer, created: bool = False) -> Dict[str, Any]:
+        balance = await calculate_customer_balance(session, cust.id)
+        info = {
+            "id": cust.id,
+            "name": cust.name,
+            "phone": cust.phone or "+919876543210",
+            "credit_limit": float(cust.credit_limit),
+            "current_balance": float(balance),
+            "available_credit": max(0.0, float(cust.credit_limit) - float(balance)),
+            "created": created,
+        }
         self._state["customer_id"] = info["id"]
         self._state["customer_name"] = info["name"]
         self._state["customer_phone"] = info["phone"]
         self._state["khata_balance"] = info["current_balance"]
         self._state["credit_limit"] = info["credit_limit"]
+        self._state["customer_confirmed"] = True
         await self._publish({"type": "customer_updated", "customer": info})
         return info
 
-    @function_tool()
-    async def identify_customer_khata(self, context: RunContext, customer_name: str) -> str:
-        """Switch to or open a customer's Khata account by their real name and report their live Khata balance."""
-        if not _is_valid_customer_name(customer_name):
-            await self._publish({"type": "task_status", "label": "Asking Name"})
-            return _ASK_NAME_MSG
-        await self._publish({"type": "task_status", "label": "Finding Khata"})
-        try:
-            info = await self._resolve_or_create_customer(customer_name)
-        except ValueError as err:
-            return str(err)
-        self._state["customer_confirmed"] = True
-        if info["created"]:
-            return f"Opened new Khata account for {info['name']} with ₹{info['credit_limit']:.0f} credit limit (current balance ₹0)."
-        return f"Loaded {info['name']}'s Khata: current balance ₹{info['current_balance']:.0f}, available credit ₹{info['available_credit']:.0f}."
+    async def _lookup_or_create_customer(
+        self,
+        customer_name: Optional[str] = None,
+        phone_last4: Optional[str] = None,
+        create_new: bool = False,
+    ) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+        """Lookup-first Khata resolver: fuzzy/phonetic + last-4 phone match, NEVER silently auto-creates duplicates."""
+        clean_name = " ".join((customer_name or "").strip().split())
+        digits = _extract_digits(phone_last4)[-4:]
+
+        async with AsyncSessionLocal() as session:
+            all_customers = (await session.execute(select(Customer))).scalars().all()
+            matches = _find_matching_customers(all_customers, clean_name, digits)
+
+            if len(matches) == 1:
+                info = await self._load_customer_into_state(session, matches[0], created=False)
+                return info, None
+
+            if len(matches) > 1:
+                return None, (
+                    "Multiple Khata accounts match that name. Do NOT read out other customers' names — "
+                    "ask for the last 4 digits of their phone number (or full name) to find their exact Khata."
+                )
+
+            # 0 existing matches
+            if not create_new:
+                if digits:
+                    return None, (
+                        f"No existing Khata found ending in {digits}. "
+                        "Ask if they want to open a new Khata account (with their name and last 4 phone digits) or pay via Cash/UPI/Card."
+                    )
+                return None, (
+                    f"No existing Khata found for '{clean_name or 'that name'}'. Do NOT open a new account yet. "
+                    "Ask if they want to check using the last 4 digits of their phone number, or open a new Khata account."
+                )
+
+            # Explicit create_new=True requires valid name + last 4 digits of phone
+            if not _is_valid_customer_name(clean_name):
+                return None, _ASK_NAME_MSG
+            if len(digits) < 4:
+                return None, "Ask for the last 4 digits of their phone number before opening a new Khata account."
+
+            new_cust = Customer(
+                telegram_id=f"voice_{uuid.uuid4().hex[:8]}",
+                name=clean_name.title(),
+                phone=f"XXXXXX{digits}",
+                preferred_language=_effective_language(self._state),
+                credit_limit=2000.00,
+            )
+            session.add(new_cust)
+            await session.commit()
+            await session.refresh(new_cust)
+            info = await self._load_customer_into_state(session, new_cust, created=True)
+            # Keep cached known_names fresh in state
+            existing_names = self._state.get("known_names") or ""
+            if info["name"] not in existing_names:
+                self._state["known_names"] = f"{existing_names}, {info['name']}" if existing_names and existing_names != "none yet" else info["name"]
+            return info, None
 
     @function_tool()
-    async def check_khata_balance(self, context: RunContext, customer_name: Optional[str] = None) -> str:
-        """Check live Khata balance and credit headroom for the identified customer ONLY (refuses lookups for other people)."""
+    async def identify_customer_khata(
+        self,
+        context: RunContext,
+        customer_name: Optional[str] = None,
+        phone_last4: Optional[str] = None,
+        create_new: bool = False,
+    ) -> str:
+        """Look up an existing customer Khata by name (fuzzy/phonetic) or last 4 phone digits. Set create_new=True ONLY after the customer explicitly confirms opening a new Khata and gives their last 4 phone digits."""
+        if not create_new and not _extract_digits(phone_last4) and not _is_valid_customer_name(customer_name):
+            await self._publish({"type": "task_status", "label": "Asking Name"})
+            return _ASK_NAME_MSG
+        await self._publish({"type": "task_status", "label": "Opening Khata" if create_new else "Finding Khata"})
+        info, err = await self._lookup_or_create_customer(customer_name, phone_last4, create_new=create_new)
+        if err or not info:
+            return err or _ASK_NAME_MSG
+        if info["created"]:
+            return f"Opened new Khata account for {info['name']} (phone ending {_extract_digits(info['phone'])[-4:]}) with ₹{info['credit_limit']:.0f} credit limit (current balance ₹0)."
+        return f"Loaded existing Khata for {info['name']}: current balance ₹{info['current_balance']:.0f}, available credit ₹{info['available_credit']:.0f}."
+
+    @function_tool()
+    async def check_khata_balance(
+        self,
+        context: RunContext,
+        customer_name: Optional[str] = None,
+        phone_last4: Optional[str] = None,
+    ) -> str:
+        """Check live Khata balance and credit headroom for the identified customer ONLY (refuses lookups for other people; never creates new accounts)."""
         provided = customer_name.strip() if isinstance(customer_name, str) else ""
         if (
             self._state.get("customer_confirmed")
@@ -928,7 +1047,12 @@ class DukaanSaathiAgent(Agent):
         ):
             active_l = str(self._state["customer_name"]).lower()
             prov_l = provided.lower()
-            if prov_l != active_l and prov_l not in active_l and active_l not in prov_l:
+            if (
+                prov_l != active_l
+                and prov_l not in active_l
+                and active_l not in prov_l
+                and _phonetic_key(prov_l) != _phonetic_key(active_l)
+            ):
                 return "Refused: cannot share another person's Khata balance. Politely tell the customer you can only share their own Khata."
 
         if (
@@ -936,13 +1060,11 @@ class DukaanSaathiAgent(Agent):
             or self._state.get("customer_id") is None
             or not _is_valid_customer_name(self._state.get("customer_name"))
         ):
-            if provided and _is_valid_customer_name(provided):
+            if (provided and _is_valid_customer_name(provided)) or len(_extract_digits(phone_last4)) >= 4:
                 await self._publish({"type": "task_status", "label": "Checking Khata"})
-                try:
-                    info = await self._resolve_or_create_customer(provided)
-                except ValueError as err:
-                    return str(err)
-                self._state["customer_confirmed"] = True
+                info, err = await self._lookup_or_create_customer(provided, phone_last4, create_new=False)
+                if err or not info:
+                    return err or _ASK_NAME_MSG
                 return f"{info['name']}'s Khata balance is ₹{info['current_balance']:.0f} out of ₹{info['credit_limit']:.0f} limit (₹{info['available_credit']:.0f} left)."
             await self._publish({"type": "task_status", "label": "Asking Name"})
             return _ASK_NAME_MSG
@@ -954,22 +1076,8 @@ class DukaanSaathiAgent(Agent):
             if not cust:
                 await self._publish({"type": "task_status", "label": "Asking Name"})
                 return _ASK_NAME_MSG
-            balance = await calculate_customer_balance(session, cust.id)
-            avail = max(0.0, float(cust.credit_limit) - float(balance))
-            self._state["khata_balance"] = float(balance)
-            self._state["credit_limit"] = float(cust.credit_limit)
-            await self._publish({
-                "type": "customer_updated",
-                "customer": {
-                    "id": cust.id,
-                    "name": cust.name,
-                    "phone": cust.phone or "+919876543210",
-                    "credit_limit": float(cust.credit_limit),
-                    "current_balance": float(balance),
-                    "available_credit": avail,
-                },
-            })
-            return f"{cust.name}'s Khata balance is ₹{float(balance):.0f} out of ₹{float(cust.credit_limit):.0f} limit (₹{avail:.0f} left)."
+            info = await self._load_customer_into_state(session, cust, created=False)
+            return f"{info['name']}'s Khata balance is ₹{info['current_balance']:.0f} out of ₹{info['credit_limit']:.0f} limit (₹{info['available_credit']:.0f} left)."
 
     @function_tool()
     async def settle_cash_order(self, context: RunContext) -> str:
@@ -1027,18 +1135,16 @@ class DukaanSaathiAgent(Agent):
         )
 
     @function_tool()
-    async def settle_on_khata(self, context: RunContext, customer_name: Optional[str] = None) -> str:
-        """Write the current cart to the named (or active) customer's deterministic Khata ledger after validating credit headroom."""
+    async def settle_on_khata(
+        self,
+        context: RunContext,
+        customer_name: Optional[str] = None,
+        phone_last4: Optional[str] = None,
+    ) -> str:
+        """Write the current cart to the identified customer's deterministic Khata ledger after validating credit headroom. Never creates a new Khata automatically."""
         provided = customer_name.strip() if isinstance(customer_name, str) else ""
-        if provided:
-            if not _is_valid_customer_name(provided):
-                await self._publish({"type": "task_status", "label": "Asking Name"})
-                return _ASK_NAME_MSG
-        elif (
-            not self._state.get("customer_confirmed")
-            or self._state.get("customer_id") is None
-            or not _is_valid_customer_name(self._state.get("customer_name"))
-        ):
+        has_phone4 = len(_extract_digits(phone_last4)) >= 4
+        if provided and not _is_valid_customer_name(provided) and not has_phone4:
             await self._publish({"type": "task_status", "label": "Asking Name"})
             return _ASK_NAME_MSG
 
@@ -1046,12 +1152,17 @@ class DukaanSaathiAgent(Agent):
         if not cart:
             return "Cart is empty. Ask what items they want first."
 
-        if provided:
-            try:
-                await self._resolve_or_create_customer(provided)
-            except ValueError as err:
-                return str(err)
-            self._state["customer_confirmed"] = True
+        if (
+            not self._state.get("customer_confirmed")
+            or self._state.get("customer_id") is None
+            or not _is_valid_customer_name(self._state.get("customer_name"))
+        ):
+            if not provided and not has_phone4:
+                await self._publish({"type": "task_status", "label": "Asking Name"})
+                return _ASK_NAME_MSG
+            info, err = await self._lookup_or_create_customer(provided, phone_last4, create_new=False)
+            if err or not info:
+                return err or _ASK_NAME_MSG
 
         await self._publish({"type": "task_status", "label": "Adding to Khata"})
         cid = self._state["customer_id"]
@@ -1244,9 +1355,10 @@ Inventory (the ONLY source of truth, with units): In stock: {in_stock}. Out of s
 
 # KHATA (CREDIT)
 - Guest wants khata: ask their name first. Always pass customer names in clean English letters (Title Case, e.g. "Subharup", "Rahul") to tools — never Devanagari or made-up names.
-- If the spoken name is NOT in Known khata customers (or looks garbled by speech recognition, like "आशुभरू"), confirm the name once BEFORE calling identify_customer_khata: "आपका नाम <name> है ना, नया खाता खोल दूं?" Never create a new account on a garbled name.
-- Once the customer's name is confirmed (or matches Known khata customers) after they already asked to put the bill on khata, call identify_customer_khata and settle_on_khata directly without asking "खाते में जोड़ दूं?" again.
-- Two customers with the same name: ask for their phone number or full name.
+- Lookup first: call identify_customer_khata(customer_name, create_new=False). It never creates duplicates automatically.
+- If multiple customers match the same/similar name: NEVER read out other customers' names aloud! Ask for the last 4 digits of their phone number ("इस नाम से एक से ज़्यादा खाते हैं, अपने फोन के आखिरी चार नंबर बताइए?") and call identify_customer_khata(customer_name, phone_last4).
+- If no existing khata is found: ask if you should check by the last 4 digits of their phone number, OR open a new khata ("इस नाम से खाता नहीं मिला — फोन के आखिरी चार नंबर से देखूं या नया खाता खोल दूं?"). Only pass create_new=True AFTER they explicitly say yes AND give their last 4 phone digits (confirm the 4 digits once before creating).
+- Once an existing khata is loaded (or a new one is opened) after they already asked to put the bill on khata, call settle_on_khata directly without asking "खाते में जोड़ दूं?" again.
 - "Mera khata kitna hai": call check_khata_balance for the identified customer and say the amount from the tool.
 - Never tell a khata balance or details of anyone other than the identified customer. If someone asks about another person's khata, politely refuse.
 - If settle_on_khata says the credit limit would be exceeded, say so politely and offer another payment method. Never push it through.
