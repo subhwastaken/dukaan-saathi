@@ -99,7 +99,9 @@ def _synthesize_piper_hindi_sync(text: str) -> Optional[Tuple[bytes, str]]:
 
 
 def warmup_tts():
-    """Pre-load local Piper (Hindi) ONNX model so turn #1 has zero load stall."""
+    """Pre-load local Piper (Hindi) ONNX model ONLY when USE_SARVAM=False (zero local RAM in Sarvam API mode)."""
+    if settings.USE_SARVAM and (settings.SARVAM_API_KEY or "").strip():
+        return
     piper_hi = _get_piper_hindi()
     if piper_hi is not None:
         try:
@@ -221,8 +223,8 @@ async def synthesize_speech(text: str, lang: str = "hi") -> Tuple[bytes, str, st
         except Exception:
             pass
 
-    # 2. Local Piper ONNX for Hindi (60MB, ~180ms, 100% offline Indian male voice)
-    if result is None and (lang_code == "hi" or not settings.USE_SARVAM):
+    # 2. Local Piper ONNX for Hindi (ONLY when USE_SARVAM=False so Sarvam API mode keeps zero local models in RAM)
+    if result is None and not (settings.USE_SARVAM and (settings.SARVAM_API_KEY or "").strip()):
         try:
             res = await asyncio.to_thread(_synthesize_piper_hindi_sync, clean_text)
             if res and len(res[0]) > 0:

@@ -18,7 +18,6 @@ import uuid
 import wave
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
-from faster_whisper import WhisperModel
 from sqlalchemy import select
 
 from livekit import rtc
@@ -217,12 +216,16 @@ def _pcm_buffer_to_wav(buffer: AudioBuffer) -> bytes:
     return out.getvalue()
 
 
-_whisper_model: Optional[WhisperModel] = None
+_whisper_model: Optional[Any] = None
 
 
-def _get_whisper() -> WhisperModel:
+def _get_whisper():
     global _whisper_model
+    if _sarvam_active():
+        return None
     if _whisper_model is None:
+        from faster_whisper import WhisperModel
+
         try:
             _whisper_model = WhisperModel(
                 "large-v3-turbo",
@@ -305,6 +308,8 @@ class DukaanIndicSTT(stt.STT):
         if not wav_bytes:
             return "", None
         model = _get_whisper()
+        if model is None:
+            return "", None
         # Local mode (USE_SARVAM=False) is locked to Hindi with Hindi Kirana prompt for accurate Devanagari STT
         forced_lang = "hi" if not _sarvam_active() else (lang_code if lang_code in _allowed_languages() else None)
         prompt = (
@@ -354,8 +359,9 @@ class DukaanIndicSTT(stt.STT):
         lang_code = self._state.get("language", "auto")
         wav_bytes = _pcm_buffer_to_wav(buffer)
 
-        text, detected_short = await self._transcribe_sarvam(wav_bytes, lang_code)
-        if not text:
+        if _sarvam_active():
+            text, detected_short = await self._transcribe_sarvam(wav_bytes, lang_code)
+        else:
             text, detected_short = await asyncio.to_thread(self._transcribe_local_whisper, wav_bytes, lang_code)
 
         allowed = _allowed_languages()
@@ -1235,9 +1241,9 @@ async def _build_system_instructions(
 
 
 def prewarm(proc: JobProcess):
-    """Pre-load Silero VAD (and local models only if USE_SARVAM=False) in an idle worker process for instant join."""
+    """Pre-load Silero VAD (and local models ONLY when USE_SARVAM=False so Sarvam API mode uses zero local model RAM)."""
     proc.userdata["vad"] = silero.VAD.load()
-    if not settings.USE_SARVAM:
+    if not _sarvam_active():
         try:
             warmup_tts()
             _get_whisper()
