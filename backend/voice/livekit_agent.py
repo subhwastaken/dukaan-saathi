@@ -563,8 +563,8 @@ _FAREWELL_RE = re.compile(
     r"(?:thank|thanks|thx|bye|dhanyavaad|shukriya|धन्यवाद|शुक्रिया|तक\s*यू|थैंक|बाय|फिर\s*मिल|चलता|अलविदा)",
     re.IGNORECASE,
 )
-_SETTLED_DISPUTE_RE = re.compile(
-    r"(?:हटा|बदल|वापस|गलत|कैंसल|रिफंड|remove|change|refund|return|cancel|wrong)",
+_NEW_CUSTOMER_GREETING_RE = re.compile(
+    r"^\s*(?:hello|hi|hey|namaste|हेलो|हलो|नमस्ते|नमस्कार|नया\s*ऑर्डर)\b",
     re.IGNORECASE,
 )
 
@@ -593,10 +593,10 @@ class DukaanSaathiAgent(Agent):
         self._state = state_ref
 
     async def on_user_turn_completed(self, turn_ctx, new_message) -> None:
-        """Auto-resets to a fresh Guest conversation after settlement + thank-you, and refreshes # STATE every turn."""
+        """Auto-resets to a fresh Guest conversation ONLY after farewell/thank-you or a fresh greeting — never mid-follow-up on Khata dues."""
         user_txt = (getattr(new_message, "text_content", None) or "").strip()
 
-        # 1. Start a completely fresh customer conversation if the previous customer finished (thank-you / settled)
+        # 1. Start a completely fresh customer conversation if the previous customer said goodbye or a new customer greets
         started_fresh = False
         if self._state.get("reset_next_turn"):
             _reset_customer_session(self._state)
@@ -607,7 +607,7 @@ class DukaanSaathiAgent(Agent):
                 _reset_customer_session(self._state)
                 self._state["reset_next_turn"] = True
                 await self._publish({"type": "session_reset", "clear_history": False})
-            elif not _SETTLED_DISPUTE_RE.search(user_txt):
+            elif _NEW_CUSTOMER_GREETING_RE.search(user_txt):
                 _reset_customer_session(self._state)
                 started_fresh = True
 
@@ -1169,7 +1169,7 @@ def _render_system_instructions(state_ref: Dict[str, Any]) -> str:
 Tool arguments (item_name) are ALWAYS the exact English name from the inventory list, even when you speak Hindi.
 
 # VOICE STYLE
-- Everything you write is spoken aloud. Plain spoken words only: no markdown, asterisks, lists, emojis, XML, or symbols.
+- Everything you write is spoken aloud. Plain spoken words only: no markdown, asterisks, lists, emojis, XML, or symbols. Speak natural Indian item names without repeating words (say "इंजन सरसों का तेल", never "इंजन सरसों सरसों ऑयल").
 - 1 to 2 short sentences, under 22 words. Never read long lists: mention at most 4 items, then ask if they want more.
 - Do not introduce yourself. Greet warmly and ask what they need. Say your name only if asked.
 - Accept any nickname the customer gives you without correcting them.
@@ -1250,7 +1250,7 @@ Inventory (the ONLY source of truth, with units): In stock: {in_stock}. Out of s
 - "Mera khata kitna hai": call check_khata_balance for the identified customer and say the amount from the tool.
 - Never tell a khata balance or details of anyone other than the identified customer. If someone asks about another person's khata, politely refuse.
 - If settle_on_khata says the credit limit would be exceeded, say so politely and offer another payment method. Never push it through.
-- Paying off old khata dues: you have no tool for this. Ask them to settle it at the counter.
+- Paying off old khata dues ("खाते का पैसा दे दूं", "पुराना उधार चुकाना है"): you have no tool for this. Do NOT ask their name again — immediately say politely that old khata payments are settled at the counter ("भैया पुराना खाता काउंटर पर जमा होता है, वहां दे दीजिए।").
 
 # OTHER SITUATIONS
 - Delivery, home orders, reserving items for later, bulk or wholesale rates, returns, refunds, wrong or expired product, wrong bill: you cannot do these. Apologise briefly and ask them to talk to the owner at the counter. If you have a flag_for_owner tool, call it with a one-line reason.
@@ -1357,8 +1357,12 @@ async def _build_system_instructions(
 
 
 def prewarm(proc: JobProcess):
-    """Pre-load Silero VAD (and local models ONLY when USE_SARVAM=False so Sarvam API mode uses zero local model RAM)."""
+    """Pre-load Silero VAD + OpenAI streaming parser (and local models ONLY when USE_SARVAM=False)."""
     proc.userdata["vad"] = silero.VAD.load()
+    try:
+        import jiter  # noqa: F401
+    except Exception:
+        pass
     if not _sarvam_active():
         try:
             warmup_tts()
@@ -1447,7 +1451,7 @@ async def entrypoint(ctx: JobContext):
             extra_body={"chat_template_kwargs": {"enable_thinking": False}},
         )
 
-    # Dual-key + dual-model failover: Key#1 -> Key#2 on primary, then backup model across both keys
+    # Interleave (model, key) pairs so failover switches BOTH model & API key on the first retry (4.5s vs 12s stall)
     nim_keys = list(dict.fromkeys(
         k.strip()
         for k in (settings.NVIDIA_API_KEY_CUSTOMER, settings.NVIDIA_API_KEY_MERCHANT, settings.NVIDIA_API_KEY)
@@ -1460,11 +1464,21 @@ async def entrypoint(ctx: JobContext):
             "nvidia/nemotron-3-ultra-550b-a55b",
         ) if m
     ))
-    llm_candidates = [_make_nim_llm(m, k) for m in model_chain for k in nim_keys]
+    llm_candidates: List[lk_openai.LLM] = []
+    if len(nim_keys) >= 2 and len(model_chain) >= 2:
+        for m, k in (
+            (model_chain[0], nim_keys[0]),
+            (model_chain[1], nim_keys[1]),
+            (model_chain[0], nim_keys[1]),
+            (model_chain[1], nim_keys[0]),
+        ):
+            llm_candidates.append(_make_nim_llm(m, k))
+    else:
+        llm_candidates = [_make_nim_llm(m, k) for m in model_chain for k in nim_keys]
 
     llm_plugin = lk_llm.FallbackAdapter(
         llm_candidates,
-        attempt_timeout=6.0,
+        attempt_timeout=4.5,
         max_retry_per_llm=0,
         sticky=True,
     )
@@ -1477,7 +1491,7 @@ async def entrypoint(ctx: JobContext):
         tts=DukaanHybridTTS(state_ref),
         turn_detection="vad",
         allow_interruptions=True,
-        min_endpointing_delay=0.55,
+        min_endpointing_delay=0.40,
         preemptive_generation=False,
         max_tool_steps=4,
     )
