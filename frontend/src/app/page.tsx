@@ -187,12 +187,10 @@ export default function DukaanSaathiVoicePage() {
       .then((cfg) => {
         if (cfg && typeof cfg.use_sarvam === "boolean") {
           setUseSarvam(cfg.use_sarvam);
-          if (
-            !cfg.use_sarvam &&
-            !["auto", "en", "hi"].includes(langRef.current)
-          ) {
-            setSelectedLanguage("auto");
-            langRef.current = "auto";
+          if (!cfg.use_sarvam) {
+            setSelectedLanguage("hi");
+            langRef.current = "hi";
+            setDetectedLanguage(null);
           }
         }
       })
@@ -362,18 +360,6 @@ export default function DukaanSaathiVoicePage() {
       return;
     }
 
-    // Pre-unlock audio & AudioContext within the user click gesture
-    try {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext })
-          .webkitAudioContext;
-      if (AudioCtx) {
-        const ctx = new AudioCtx();
-        if (ctx.state === "suspended") ctx.resume();
-      }
-    } catch { }
-
     setIsConnecting(true);
     setTaskLabel("Connecting");
     setVoiceState("thinking");
@@ -395,18 +381,10 @@ export default function DukaanSaathiVoicePage() {
       const room = new Room({ adaptiveStream: true, dynacast: true });
 
       room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack) => {
-        if (track.kind === Track.Kind.Audio) {
-          const el = track.attach();
-          el.muted = isMuted;
-          el.autoplay = true;
-          document.body.appendChild(el);
-          el.play().catch(() => { });
-        }
-      });
-
-      room.on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack) => {
-        if (track.kind === Track.Kind.Audio) {
-          track.detach().forEach((el) => el.remove());
+        if (track.kind === Track.Kind.Audio && audioPlayerRef.current) {
+          track.attach(audioPlayerRef.current);
+          audioPlayerRef.current.muted = isMuted;
+          audioPlayerRef.current.play().catch(() => { });
         }
       });
 
@@ -862,13 +840,10 @@ export default function DukaanSaathiVoicePage() {
                 className="bg-transparent text-xs font-semibold text-[#13121E] focus:outline-none cursor-pointer max-w-[165px]"
               >
                 {INDIAN_LANGUAGES.map((l) => {
-                  const isRegional = !["auto", "en", "hi"].includes(l.code);
-                  const isDisabled = !useSarvam && isRegional;
+                  const isDisabled = !useSarvam && l.code !== "hi";
                   const label =
-                    l.code === "auto"
-                      ? useSarvam
-                        ? "Auto (All 9 Languages)"
-                        : "Auto (English & Hindi)"
+                    !useSarvam && l.code === "hi"
+                      ? "Hindi (Local)"
                       : isDisabled
                         ? `${l.name} (Sarvam only)`
                         : l.name;
@@ -1001,13 +976,11 @@ export default function DukaanSaathiVoicePage() {
                   size={250}
                   state={currentBloopState}
                   audioMode={
-                    isLiveKitConnected
-                      ? "ambient"
-                      : voiceState === "listening"
-                        ? "mic"
-                        : voiceState === "speaking"
-                          ? "file"
-                          : "ambient"
+                    voiceState === "listening"
+                      ? "mic"
+                      : voiceState === "speaking"
+                        ? "file"
+                        : "ambient"
                   }
                   audioElement={audioPlayerRef}
                   bloopColorMain={orbColors.main}

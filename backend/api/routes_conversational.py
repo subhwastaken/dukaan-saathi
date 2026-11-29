@@ -8,7 +8,6 @@ Handles:
 """
 import base64
 import json
-import re
 from typing import List, Dict, Any, Optional
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response
@@ -24,25 +23,27 @@ from backend.db.ledger import calculate_customer_balance, settle_voice_order
 from backend.api.routes_events import event_manager
 from backend.payments.razorpay_client import create_live_razorpay_qr, fetch_razorpay_link_status
 from backend.voice.tts_engine import synthesize_speech
-from backend.voice.livekit_agent import _detect_script_language, _sanitize_spoken_text
 
 router = APIRouter(prefix="/api/voice", tags=["Conversational Voice Mode"])
 
-_nim_client: Optional[AsyncOpenAI] = None
+_nim_clients: List[AsyncOpenAI] = []
 
 
-def _get_nim_client() -> Optional[AsyncOpenAI]:
-    global _nim_client
-    api_key = settings.NVIDIA_API_KEY_CUSTOMER or settings.NVIDIA_API_KEY
-    if not api_key:
-        return None
-    if _nim_client is None:
-        _nim_client = AsyncOpenAI(
-            base_url=settings.NVIDIA_BASE_URL,
-            api_key=api_key,
-            timeout=2.5,
-        )
-    return _nim_client
+def _get_nim_clients() -> List[AsyncOpenAI]:
+    """Return deduplicated NIM clients across both configured NVIDIA API keys for automatic failover."""
+    global _nim_clients
+    if _nim_clients:
+        return _nim_clients
+    keys = list(dict.fromkeys(
+        k.strip()
+        for k in (settings.NVIDIA_API_KEY_CUSTOMER, settings.NVIDIA_API_KEY_MERCHANT, settings.NVIDIA_API_KEY)
+        if k and k.strip()
+    ))
+    _nim_clients = [
+        AsyncOpenAI(base_url=settings.NVIDIA_BASE_URL, api_key=k, timeout=6.0, max_retries=0)
+        for k in keys
+    ]
+    return _nim_clients
 
 
 class ConversationalTurnRequest(BaseModel):
@@ -76,8 +77,8 @@ class RazorpayLinkRequest(BaseModel):
 
 
 LANGUAGE_INSTRUCTIONS = {
-    "hi": "Reply ONLY in pure Devanagari Hindi script (never Romanized Hinglish). Example: 'नमस्ते! मैं ठीक हूँ, बताइए आज क्या चाहिए?'",
-    "en": "Reply 100% in natural Indian English. ABSOLUTELY FORBIDDEN: any Hindi or Hinglish words (never write Namaste, Main, theek, hoon, aap, kya, shukriya, or bhaiya). Example: 'Hello! I am doing well, thank you. What can I get for you today?'",
+    "hi": "Reply ONLY in pure Devanagari Hindi script (never Romanized Hinglish). Example: 'भैया सफोला खत्म है, फॉर्च्यून तेल दे दूं? ₹30 सस्ता है।'",
+    "en": "Speak in crisp, friendly Indian English ('Saffola oil is out, bhaiya. Want Fortune? ₹30 cheaper.').",
     "kn": "Speak ONLY in natural colloquial Kannada script ('ಸರ್, ಸಫೋಲಾ ಮುಗಿದಿದೆ, ಫಾರ್ಚೂನ್ ಕೊಡಲಾ?').",
     "ta": "Speak ONLY in natural colloquial Tamil script ('ஐயா, சஃபோலா இல்லை, பார்ச்சூன் கொடுக்கட்டுமா?').",
     "te": "Speak ONLY in natural colloquial Telugu script ('అండీ, సఫోలా అయిపోయింది, ఫార్చూన్ ఇవ్వమంటారా?').",
@@ -157,22 +158,7 @@ async def process_dukaandaar_turn(
         or "- Saffola Gold Oil [Edible Oil] (MRP ₹165) -> OUT OF STOCK"
     )
 
-    raw_lang = (language or "auto").lower().split("-")[0]
-    if raw_lang == "auto":
-        detected_l = _detect_script_language(message, fallback="en")
-        if detected_l == "en":
-            words = set(re.findall(r"[a-z]+", message.lower()))
-            hinglish_markers = {
-                "kya", "hai", "hain", "chahiye", "de", "do", "kitna", "kitne",
-                "kaise", "kaisa", "namaste", "shukriya", "mera", "naam", "aap",
-                "kar", "dena", "nahi", "haan", "sasta", "mehenga", "likh", "doodh",
-            }
-            lang_code = "hi" if len(words & hinglish_markers) >= 2 else "en"
-        else:
-            lang_code = detected_l
-    else:
-        lang_code = raw_lang
-
+    lang_code = (language or "hi").lower().split("-")[0]
     system_prompt = DUKAANDAAR_SYSTEM_PROMPT.format(
         language_instruction=LANGUAGE_INSTRUCTIONS.get(lang_code, LANGUAGE_INSTRUCTIONS["hi"]),
         catalog_context=catalog_context,
@@ -189,31 +175,36 @@ async def process_dukaandaar_turn(
         messages.append({"role": role, "content": h.get("text", "")})
     messages.append({"role": "user", "content": f'Customer says: "{message}"\nCurrent cart: {json.dumps(cart)}'})
 
-    client = _get_nim_client()
+    clients = _get_nim_clients()
     parsed_response: Optional[Dict[str, Any]] = None
+    models_to_try = list(dict.fromkeys([settings.NVIDIA_MODEL, "nvidia/nemotron-3-ultra-550b-a55b"]))
 
-    if client:
-        try:
-            resp = await client.chat.completions.create(
-                model=settings.NVIDIA_MODEL,
-                messages=messages,
-                temperature=0.2,
-                max_tokens=180,
-                extra_body={"chat_template_kwargs": {"enable_thinking": False}},
-            )
-            raw = resp.choices[0].message.content or ""
-            if "```json" in raw:
-                raw = raw.split("```json")[1].split("```")[0].strip()
-            elif "```" in raw:
-                raw = raw.split("```")[1].split("```")[0].strip()
-            elif "{" in raw and "}" in raw:
-                raw = raw[raw.find("{") : raw.rfind("}") + 1]
+    for model_id in models_to_try:
+        if parsed_response:
+            break
+        for client in clients:
+            try:
+                resp = await client.chat.completions.create(
+                    model=model_id,
+                    messages=messages,
+                    temperature=0.2,
+                    max_tokens=220,
+                    extra_body={"chat_template_kwargs": {"enable_thinking": False}},
+                )
+                raw = resp.choices[0].message.content or ""
+                if "```json" in raw:
+                    raw = raw.split("```json")[1].split("```")[0].strip()
+                elif "```" in raw:
+                    raw = raw.split("```")[1].split("```")[0].strip()
+                elif "{" in raw and "}" in raw:
+                    raw = raw[raw.find("{") : raw.rfind("}") + 1]
 
-            candidate = json.loads(raw)
-            if isinstance(candidate, dict) and "dukaandaar_spoken_reply" in candidate:
-                parsed_response = candidate
-        except Exception:
-            parsed_response = None
+                candidate = json.loads(raw)
+                if isinstance(candidate, dict) and "dukaandaar_spoken_reply" in candidate:
+                    parsed_response = candidate
+                    break
+            except Exception:
+                continue
 
     if not parsed_response:
         msg_lower = message.lower()
@@ -342,9 +333,7 @@ async def chat_with_dukaandaar(
         customer_id=req.customer_id or 1,
         language=req.language or "hi",
     )
-    raw_spoken = result.get("dukaandaar_spoken_reply", "")
-    spoken = _sanitize_spoken_text(raw_spoken, target_lang=req.language or "auto") if raw_spoken else ""
-    result["dukaandaar_spoken_reply"] = spoken
+    spoken = result.get("dukaandaar_spoken_reply", "")
     if spoken:
         try:
             audio_bytes, media_type, engine = await synthesize_speech(spoken, req.language or "hi")
@@ -441,7 +430,7 @@ async def get_voice_config():
         "supported_languages": (
             ["auto", "en", "hi", "kn", "ta", "te", "bn", "mr", "gu", "ml"]
             if sarvam_enabled
-            else ["auto", "en", "hi"]
+            else ["hi"]
         ),
     }
 
@@ -453,7 +442,7 @@ async def create_livekit_token(req: LiveKitTokenRequest):
     from livekit import api as lk_api
 
     sarvam_enabled = bool(settings.USE_SARVAM and (settings.SARVAM_API_KEY or "").strip())
-    effective_lang = req.language if (sarvam_enabled or req.language in ("auto", "en", "hi")) else "auto"
+    effective_lang = req.language if sarvam_enabled else "hi"
 
     room_name = f"dukaan-voice-{uuid.uuid4().hex[:8]}"
     cid_label = str(req.customer_id) if req.customer_id is not None else "guest"
@@ -512,9 +501,7 @@ async def voice_websocket_endpoint(websocket: WebSocket):
                 )
                 await websocket.send_text(json.dumps({"type": "turn_text", "data": result}))
 
-                raw_spoken = result.get("dukaandaar_spoken_reply", "")
-                spoken = _sanitize_spoken_text(raw_spoken, target_lang=lang or "auto") if raw_spoken else ""
-                result["dukaandaar_spoken_reply"] = spoken
+                spoken = result.get("dukaandaar_spoken_reply", "")
                 if spoken:
                     try:
                         audio_bytes, media_type, engine = await synthesize_speech(spoken, lang)
