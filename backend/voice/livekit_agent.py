@@ -512,6 +512,31 @@ class DukaanHybridTTS(tts.TTS):
         return _DukaanTTSStream(tts_engine=self, input_text=text, conn_options=conn_options)
 
 
+_FAREWELL_RE = re.compile(
+    r"(?:thank|thanks|thx|bye|dhanyavaad|shukriya|धन्यवाद|शुक्रिया|तक\s*यू|थैंक|बाय|फिर\s*मिल|चलता|अलविदा)",
+    re.IGNORECASE,
+)
+_SETTLED_DISPUTE_RE = re.compile(
+    r"(?:हटा|बदल|वापस|गलत|कैंसल|रिफंड|remove|change|refund|return|cancel|wrong)",
+    re.IGNORECASE,
+)
+
+
+def _reset_customer_session(state_ref: Dict[str, Any]) -> None:
+    """Clears the previous customer's Khata identity, cart, and settled status for the next customer."""
+    state_ref["customer_id"] = None
+    state_ref["customer_name"] = ""
+    state_ref["customer_phone"] = "+919876543210"
+    state_ref["customer_confirmed"] = False
+    state_ref["khata_balance"] = 0.0
+    state_ref["credit_limit"] = 2000.0
+    state_ref["cart"] = []
+    state_ref["pending_suggestion"] = None
+    state_ref["last_removed"] = None
+    state_ref["order_status"] = "open"
+    state_ref["reset_next_turn"] = False
+
+
 class DukaanSaathiAgent(Agent):
     """Real-time Kirana shopkeeper agent with live DB tools + LiveKit Data Channel cart sync."""
 
@@ -521,9 +546,33 @@ class DukaanSaathiAgent(Agent):
         self._state = state_ref
 
     async def on_user_turn_completed(self, turn_ctx, new_message) -> None:
-        """Refreshes the live # STATE block (and turn language in Sarvam auto mode) into the single system prompt every turn."""
+        """Auto-resets to a fresh Guest conversation after settlement + thank-you, and refreshes # STATE every turn."""
+        user_txt = (getattr(new_message, "text_content", None) or "").strip()
+
+        # 1. Start a completely fresh customer conversation if the previous customer finished (thank-you / settled)
+        started_fresh = False
+        if self._state.get("reset_next_turn"):
+            _reset_customer_session(self._state)
+            started_fresh = True
+        elif self._state.get("order_status") == "settled" and user_txt:
+            if _FAREWELL_RE.search(user_txt):
+                # Let Raju reply warmly to "thank you" now, clear Khata immediately, and wipe chat history on the next turn
+                _reset_customer_session(self._state)
+                self._state["reset_next_turn"] = True
+                await self._publish({"type": "session_reset", "clear_history": False})
+            elif not _SETTLED_DISPUTE_RE.search(user_txt):
+                _reset_customer_session(self._state)
+                started_fresh = True
+
+        if started_fresh:
+            try:
+                sys_item = turn_ctx.items[0] if (turn_ctx.items and getattr(turn_ctx.items[0], "role", None) == "system") else None
+                turn_ctx.items[:] = ([sys_item] if sys_item is not None else []) + [new_message]
+            except Exception:
+                pass
+            await self._publish({"type": "session_reset", "clear_history": True})
+
         if _sarvam_active():
-            user_txt = (getattr(new_message, "text_content", None) or "").strip()
             lang_pref = self._state.get("language", "auto")
             if lang_pref == "auto" and user_txt:
                 target_lang = _effective_language(self._state)

@@ -194,7 +194,7 @@ export default function DukaanSaathiVoicePage() {
           }
         }
       })
-      .catch(() => {});
+      .catch(() => { });
     return () => {
       if (roomRef.current) {
         roomRef.current.disconnect();
@@ -486,6 +486,19 @@ export default function DukaanSaathiVoicePage() {
               `Cash order #${orderId} confirmed! Please hand ₹${cashTotal.toFixed(0)} cash to Raju at the counter.`
             );
             setTimeout(() => setKhataNotification(null), 6000);
+          } else if (msg.type === "session_reset") {
+            setCustomer(null);
+            setCustomerConfirmed(false);
+            customerConfirmedRef.current = false;
+            setCart([]);
+            setSubstituteAlert(null);
+            if (msg.clear_history) {
+              setKhataNotification(null);
+              setHistory((prev) => {
+                const last = prev[prev.length - 1];
+                return last && last.role === "user" ? [last] : [];
+              });
+            }
           } else if (msg.type === "open_razorpay") {
             const mode: "upi" | "card" =
               msg.payment_mode === "card" ? "card" : "upi";
