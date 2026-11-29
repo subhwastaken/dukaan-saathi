@@ -362,6 +362,18 @@ export default function DukaanSaathiVoicePage() {
       return;
     }
 
+    // Pre-unlock audio & AudioContext within the user click gesture
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext })
+          .webkitAudioContext;
+      if (AudioCtx) {
+        const ctx = new AudioCtx();
+        if (ctx.state === "suspended") ctx.resume();
+      }
+    } catch { }
+
     setIsConnecting(true);
     setTaskLabel("Connecting");
     setVoiceState("thinking");
@@ -383,10 +395,18 @@ export default function DukaanSaathiVoicePage() {
       const room = new Room({ adaptiveStream: true, dynacast: true });
 
       room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack) => {
-        if (track.kind === Track.Kind.Audio && audioPlayerRef.current) {
-          track.attach(audioPlayerRef.current);
-          audioPlayerRef.current.muted = isMuted;
-          audioPlayerRef.current.play().catch(() => { });
+        if (track.kind === Track.Kind.Audio) {
+          const el = track.attach();
+          el.muted = isMuted;
+          el.autoplay = true;
+          document.body.appendChild(el);
+          el.play().catch(() => { });
+        }
+      });
+
+      room.on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack) => {
+        if (track.kind === Track.Kind.Audio) {
+          track.detach().forEach((el) => el.remove());
         }
       });
 
@@ -981,11 +1001,13 @@ export default function DukaanSaathiVoicePage() {
                   size={250}
                   state={currentBloopState}
                   audioMode={
-                    voiceState === "listening"
-                      ? "mic"
-                      : voiceState === "speaking"
-                        ? "file"
-                        : "ambient"
+                    isLiveKitConnected
+                      ? "ambient"
+                      : voiceState === "listening"
+                        ? "mic"
+                        : voiceState === "speaking"
+                          ? "file"
+                          : "ambient"
                   }
                   audioElement={audioPlayerRef}
                   bloopColorMain={orbColors.main}

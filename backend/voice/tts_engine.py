@@ -179,7 +179,28 @@ async def stream_sarvam_tts(text: str, lang: str = "hi") -> AsyncIterator[bytes]
     if not clean_text or not settings.USE_SARVAM:
         return
     api_key = (settings.SARVAM_API_KEY or "").strip()
-    lang_code = (lang or "hi").lower().split("-")[0]
+    raw_code = (lang or "auto").lower().split("-")[0]
+    if raw_code == "auto" or raw_code not in ("hi", "en", "kn", "ta", "te", "bn", "mr", "gu", "ml"):
+        if any(0x0900 <= ord(ch) <= 0x097F for ch in clean_text):
+            lang_code = "hi"
+        elif any(0x0980 <= ord(ch) <= 0x09FF for ch in clean_text):
+            lang_code = "bn"
+        elif any(0x0C80 <= ord(ch) <= 0x0CFF for ch in clean_text):
+            lang_code = "kn"
+        elif any(0x0B80 <= ord(ch) <= 0x0BFF for ch in clean_text):
+            lang_code = "ta"
+        elif any(0x0C00 <= ord(ch) <= 0x0C7F for ch in clean_text):
+            lang_code = "te"
+        elif any(0x0A80 <= ord(ch) <= 0x0AFF for ch in clean_text):
+            lang_code = "gu"
+        elif any(0x0D00 <= ord(ch) <= 0x0D7F for ch in clean_text):
+            lang_code = "ml"
+        elif any("a" <= ch.lower() <= "z" for ch in clean_text):
+            lang_code = "en"
+        else:
+            lang_code = "hi"
+    else:
+        lang_code = raw_code
     target_lang = SARVAM_LANG_MAP.get(lang_code)
     if not api_key or not target_lang:
         return
@@ -238,7 +259,28 @@ async def stream_edge_tts(text: str, lang: str = "hi") -> AsyncIterator[bytes]:
     clean_text = (text or "").strip()
     if not clean_text:
         return
-    lang_code = (lang or "hi").lower().split("-")[0]
+    raw_code = (lang or "auto").lower().split("-")[0]
+    if raw_code == "auto" or raw_code not in ("hi", "en", "kn", "ta", "te", "bn", "mr", "gu", "ml"):
+        if any(0x0900 <= ord(ch) <= 0x097F for ch in clean_text):
+            lang_code = "hi"
+        elif any(0x0980 <= ord(ch) <= 0x09FF for ch in clean_text):
+            lang_code = "bn"
+        elif any(0x0C80 <= ord(ch) <= 0x0CFF for ch in clean_text):
+            lang_code = "kn"
+        elif any(0x0B80 <= ord(ch) <= 0x0BFF for ch in clean_text):
+            lang_code = "ta"
+        elif any(0x0C00 <= ord(ch) <= 0x0C7F for ch in clean_text):
+            lang_code = "te"
+        elif any(0x0A80 <= ord(ch) <= 0x0AFF for ch in clean_text):
+            lang_code = "gu"
+        elif any(0x0D00 <= ord(ch) <= 0x0D7F for ch in clean_text):
+            lang_code = "ml"
+        elif any("a" <= ch.lower() <= "z" for ch in clean_text):
+            lang_code = "en"
+        else:
+            lang_code = "hi"
+    else:
+        lang_code = raw_code
     voice = INDIC_NEURAL_VOICES.get(lang_code, "hi-IN-MadhurNeural")
     cache_key = (f"edge:{lang_code}", clean_text)
     cached = _audio_cache.get(cache_key)
@@ -269,7 +311,28 @@ async def synthesize_speech(text: str, lang: str = "hi") -> Tuple[bytes, str, st
     if not clean_text:
         return b"", "audio/mpeg", "empty"
 
-    lang_code = (lang or "hi").lower().split("-")[0]
+    raw_code = (lang or "auto").lower().split("-")[0]
+    if raw_code == "auto" or raw_code not in ("hi", "en", "kn", "ta", "te", "bn", "mr", "gu", "ml"):
+        if any(0x0900 <= ord(ch) <= 0x097F for ch in clean_text):
+            lang_code = "hi"
+        elif any(0x0980 <= ord(ch) <= 0x09FF for ch in clean_text):
+            lang_code = "bn"
+        elif any(0x0C80 <= ord(ch) <= 0x0CFF for ch in clean_text):
+            lang_code = "kn"
+        elif any(0x0B80 <= ord(ch) <= 0x0BFF for ch in clean_text):
+            lang_code = "ta"
+        elif any(0x0C00 <= ord(ch) <= 0x0C7F for ch in clean_text):
+            lang_code = "te"
+        elif any(0x0A80 <= ord(ch) <= 0x0AFF for ch in clean_text):
+            lang_code = "gu"
+        elif any(0x0D00 <= ord(ch) <= 0x0D7F for ch in clean_text):
+            lang_code = "ml"
+        elif any("a" <= ch.lower() <= "z" for ch in clean_text):
+            lang_code = "en"
+        else:
+            lang_code = "hi"
+    else:
+        lang_code = raw_code
     cache_key = (lang_code, clean_text)
     if cache_key in _audio_cache:
         _audio_cache.move_to_end(cache_key)

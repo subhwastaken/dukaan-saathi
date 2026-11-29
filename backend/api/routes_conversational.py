@@ -8,6 +8,7 @@ Handles:
 """
 import base64
 import json
+import re
 from typing import List, Dict, Any, Optional
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response
@@ -23,6 +24,7 @@ from backend.db.ledger import calculate_customer_balance, settle_voice_order
 from backend.api.routes_events import event_manager
 from backend.payments.razorpay_client import create_live_razorpay_qr, fetch_razorpay_link_status
 from backend.voice.tts_engine import synthesize_speech
+from backend.voice.livekit_agent import _detect_script_language, _sanitize_spoken_text
 
 router = APIRouter(prefix="/api/voice", tags=["Conversational Voice Mode"])
 
@@ -74,8 +76,8 @@ class RazorpayLinkRequest(BaseModel):
 
 
 LANGUAGE_INSTRUCTIONS = {
-    "hi": "Reply ONLY in pure Devanagari Hindi script (never Romanized Hinglish). Example: 'भैया सफोला खत्म है, फॉर्च्यून तेल दे दूं? ₹30 सस्ता है।'",
-    "en": "Speak in crisp, friendly Indian English ('Saffola oil is out, bhaiya. Want Fortune? ₹30 cheaper.').",
+    "hi": "Reply ONLY in pure Devanagari Hindi script (never Romanized Hinglish). Example: 'नमस्ते! मैं ठीक हूँ, बताइए आज क्या चाहिए?'",
+    "en": "Reply 100% in natural Indian English. ABSOLUTELY FORBIDDEN: any Hindi or Hinglish words (never write Namaste, Main, theek, hoon, aap, kya, shukriya, or bhaiya). Example: 'Hello! I am doing well, thank you. What can I get for you today?'",
     "kn": "Speak ONLY in natural colloquial Kannada script ('ಸರ್, ಸಫೋಲಾ ಮುಗಿದಿದೆ, ಫಾರ್ಚೂನ್ ಕೊಡಲಾ?').",
     "ta": "Speak ONLY in natural colloquial Tamil script ('ஐயா, சஃபோலா இல்லை, பார்ச்சூன் கொடுக்கட்டுமா?').",
     "te": "Speak ONLY in natural colloquial Telugu script ('అండీ, సఫోలా అయిపోయింది, ఫార్చూన్ ఇవ్వమంటారా?').",
@@ -155,7 +157,22 @@ async def process_dukaandaar_turn(
         or "- Saffola Gold Oil [Edible Oil] (MRP ₹165) -> OUT OF STOCK"
     )
 
-    lang_code = (language or "hi").lower().split("-")[0]
+    raw_lang = (language or "auto").lower().split("-")[0]
+    if raw_lang == "auto":
+        detected_l = _detect_script_language(message, fallback="en")
+        if detected_l == "en":
+            words = set(re.findall(r"[a-z]+", message.lower()))
+            hinglish_markers = {
+                "kya", "hai", "hain", "chahiye", "de", "do", "kitna", "kitne",
+                "kaise", "kaisa", "namaste", "shukriya", "mera", "naam", "aap",
+                "kar", "dena", "nahi", "haan", "sasta", "mehenga", "likh", "doodh",
+            }
+            lang_code = "hi" if len(words & hinglish_markers) >= 2 else "en"
+        else:
+            lang_code = detected_l
+    else:
+        lang_code = raw_lang
+
     system_prompt = DUKAANDAAR_SYSTEM_PROMPT.format(
         language_instruction=LANGUAGE_INSTRUCTIONS.get(lang_code, LANGUAGE_INSTRUCTIONS["hi"]),
         catalog_context=catalog_context,
@@ -325,7 +342,9 @@ async def chat_with_dukaandaar(
         customer_id=req.customer_id or 1,
         language=req.language or "hi",
     )
-    spoken = result.get("dukaandaar_spoken_reply", "")
+    raw_spoken = result.get("dukaandaar_spoken_reply", "")
+    spoken = _sanitize_spoken_text(raw_spoken, target_lang=req.language or "auto") if raw_spoken else ""
+    result["dukaandaar_spoken_reply"] = spoken
     if spoken:
         try:
             audio_bytes, media_type, engine = await synthesize_speech(spoken, req.language or "hi")
@@ -493,7 +512,9 @@ async def voice_websocket_endpoint(websocket: WebSocket):
                 )
                 await websocket.send_text(json.dumps({"type": "turn_text", "data": result}))
 
-                spoken = result.get("dukaandaar_spoken_reply", "")
+                raw_spoken = result.get("dukaandaar_spoken_reply", "")
+                spoken = _sanitize_spoken_text(raw_spoken, target_lang=lang or "auto") if raw_spoken else ""
+                result["dukaandaar_spoken_reply"] = spoken
                 if spoken:
                     try:
                         audio_bytes, media_type, engine = await synthesize_speech(spoken, lang)

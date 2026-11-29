@@ -61,13 +61,13 @@ REC_LANG_MAP = {
 
 LANGUAGE_PROMPTS = {
     "auto": (
-        "STRICT LANGUAGE LOCK: "
-        "1. If the customer speaks English (e.g. 'Hello', 'milk', 'what is the price'): You MUST reply 100% in natural Indian English. ABSOLUTELY FORBIDDEN: any Hindi or Hinglish words (never write Namaste, Main, theek, hoon, aap, kya, shukriya, bhaiya). "
-        "2. If the customer speaks Hindi or Hinglish (e.g. 'namaste', 'doodh hai kya', 'दूध चाहिए'): You MUST reply 100% in pure Devanagari Hindi script (e.g. 'दूध उपलब्ध है, आपको कितना चाहिए?'). ABSOLUTELY FORBIDDEN: Romanized Hinglish in English alphabet. "
+        "STRICT LANGUAGE LOCK & ZERO MIXING: "
+        "1. If customer speaks English (e.g. 'Hello', 'how are you', 'milk', 'price'): Reply 100% in natural Indian English. ABSOLUTELY FORBIDDEN: any Hindi or Hinglish words (never write Namaste, Main, theek, hoon, aap, kya, shukriya, bhaiya). Example: 'Hello! I am doing well, thank you. What can I get for you today?' "
+        "2. If customer speaks Hindi or Hinglish (e.g. 'namaste', 'doodh hai kya', 'दूध चाहिए'): Reply 100% in pure Devanagari Hindi script. ABSOLUTELY FORBIDDEN: Romanized Hinglish in English alphabet. Example: 'नमस्ते! मैं ठीक हूँ, बताइए आज क्या चाहिए?' "
         "3. Keep every reply short (1-2 crisp spoken sentences, under 22 words)."
     ),
-    "hi": "Speak ONLY in pure Devanagari Hindi (never Romanized Hinglish). Keep replies short (1-2 crisp spoken sentences).",
-    "en": "Speak ONLY in natural Indian English. ABSOLUTELY FORBIDDEN: any Hindi or Hinglish words (never write Namaste, Main, theek, hoon, aap, kya, shukriya, or bhaiya). Keep replies short (1-2 crisp spoken sentences).",
+    "hi": "Speak ONLY in pure Devanagari Hindi script (never Romanized Hinglish in English letters). Example: 'नमस्ते! मैं ठीक हूँ, बताइए आज क्या चाहिए?'. Keep replies short (1-2 crisp spoken sentences).",
+    "en": "Speak ONLY in natural Indian English. ABSOLUTELY FORBIDDEN: any Hindi or Hinglish words (never write Namaste, Main, theek, hoon, aap, kya, shukriya, or bhaiya). Example: 'Hello! I am doing well, thank you. What can I get for you today?'. Keep replies short (1-2 crisp spoken sentences).",
     "kn": "Speak ONLY in natural colloquial Kannada script. Keep replies short (1-2 crisp spoken sentences).",
     "ta": "Speak ONLY in natural colloquial Tamil script. Keep replies short (1-2 crisp spoken sentences).",
     "te": "Speak ONLY in natural colloquial Telugu script. Keep replies short (1-2 crisp spoken sentences).",
@@ -330,9 +330,15 @@ def _sanitize_spoken_text(text: str, target_lang: str = "auto") -> str:
     s = re.sub(r"(?:मुझे\s+)?(?:एनवीआईडीआईए|दुकान साथी)?(?:\s*के)?\s*शोधकर्ताओं(?:\s*द्वारा)?\s*प्रशिक्षित(?:\s*किया गया है)?\.?", "", s)
     s = re.sub(r"[।.]\s*[।.]+", "।", s)
     s = re.sub(r"\s+", " ", s).strip()
-    # Emergency safeguard: If turn was English, convert any leaked Romanized Hinglish greeting to crisp English
-    if target_lang == "en" and re.search(r"\b(namaste|theek hoon|aap kaise|kya lena|shukriya|bhaiya)\b", s, re.IGNORECASE):
-        s = "Hello! I am doing well, thank you. What would you like to buy today?"
+    # Bulletproof Romanized Hinglish guard:
+    # Under NO circumstances should Romanized Hinglish (English alphabet words like 'namaste', 'main theek', 'shukriya') be spoken or displayed.
+    has_devanagari = any(0x0900 <= ord(ch) <= 0x097F for ch in s)
+    hinglish_match = re.search(r"\b(namaste|main theek|theek hoon|aap kaise|kya lena|shukriya|bhaiya|aaj kya|lena chahenge)\b", s, re.IGNORECASE)
+    if not has_devanagari and hinglish_match:
+        if target_lang == "hi":
+            s = "नमस्ते! मैं ठीक हूँ, शुक्रिया। आज आप क्या लेना चाहेंगे?"
+        else:
+            s = "Hello! I am doing well, thank you. What would you like to buy today?"
     return s
 
 
@@ -457,14 +463,14 @@ class DukaanSaathiAgent(Agent):
                 "ABSOLUTELY FORBIDDEN in this reply: any Hindi or Hinglish words (never write Namaste, Main, theek, hoon, aap, kya, shukriya, or bhaiya)."
             )
             if hasattr(new_message, "content") and isinstance(new_message.content, list):
-                new_message.content = [f"{user_txt}\n[System directive: Reply 100% in natural Indian English. Zero Hindi or Hinglish words.]"]
+                new_message.content = [f"[Customer spoke English. Reply 100% in natural Indian English. Zero Hindi or Hinglish words.]\n{user_txt}"]
         elif target_lang == "hi":
             directive = (
                 "CRITICAL FOR THIS TURN: The customer spoke Hindi. "
                 "Reply ONLY in pure Devanagari Hindi script (never Romanized Hinglish in English letters)."
             )
             if hasattr(new_message, "content") and isinstance(new_message.content, list):
-                new_message.content = [f"{user_txt}\n[System directive: Reply strictly in pure Devanagari Hindi script. No Romanized Hinglish.]"]
+                new_message.content = [f"[Customer spoke Hindi. Reply strictly in pure Devanagari Hindi script. No Romanized Hinglish.]\n{user_txt}"]
         else:
             directive = f"CRITICAL FOR THIS TURN: Reply ONLY in native {LANGUAGE_PROMPTS.get(target_lang, target_lang)}."
 
@@ -946,7 +952,12 @@ async def _build_system_instructions(
     in_stock = ", ".join(c.name for c in items if float(c.stock_qty) > 0) or "none"
     out_stock = ", ".join(c.name for c in items if float(c.stock_qty) <= 0) or "none"
     if language == "auto" and not _sarvam_active():
-        lang_rule = "STRICT LANGUAGE LOCK: Only English and Hindi are enabled. If the customer speaks English, reply 100% in natural Indian English (ABSOLUTELY FORBIDDEN: any Hindi or Hinglish words). If they speak Hindi or Hinglish, reply in pure Devanagari Hindi. Keep replies short (1-2 crisp spoken sentences)."
+        lang_rule = (
+            "STRICT LANGUAGE LOCK: Only English and Hindi are enabled. "
+            "If the customer speaks English (e.g. 'Hello', 'how are you', 'milk'): reply 100% in natural Indian English (ABSOLUTELY FORBIDDEN: any Hindi or Hinglish words like Namaste, Main, theek, hoon, aap, kya, shukriya, bhaiya). Example: 'Hello! I am doing well, thank you. What can I get for you today?' "
+            "If they speak Hindi or Hinglish (e.g. 'namaste', 'doodh hai kya', 'दूध चाहिए'): reply strictly in pure Devanagari Hindi script (never Romanized Hinglish). Example: 'नमस्ते! मैं ठीक हूँ, बताइए आज क्या चाहिए?' "
+            "Keep replies short (1-2 crisp spoken sentences)."
+        )
     else:
         lang_rule = LANGUAGE_PROMPTS.get(language, LANGUAGE_PROMPTS["auto"])
     customer_ctx = (
@@ -1110,8 +1121,14 @@ async def entrypoint(ctx: JobContext):
             return
         mtype = msg.get("type")
         if mtype == "user_text" and msg.get("text"):
-            asyncio.create_task(publish_ui({"type": "user_transcript", "text": msg["text"]}))
-            session.generate_reply(user_input=msg["text"])
+            raw_user_text = msg["text"]
+            asyncio.create_task(publish_ui({"type": "user_transcript", "text": raw_user_text}))
+            t_lang = _detect_script_language(raw_user_text, fallback=_effective_language(state_ref))
+            if t_lang == "en":
+                user_prompt = f"[Customer spoke English. Reply 100% in natural Indian English. Zero Hindi or Hinglish words.]\n{raw_user_text}"
+            else:
+                user_prompt = f"[Customer spoke Hindi. Reply strictly in pure Devanagari Hindi script. No Romanized Hinglish.]\n{raw_user_text}"
+            session.generate_reply(user_input=user_prompt)
         elif mtype == "set_language" and msg.get("language"):
             requested_lang = msg["language"]
             if requested_lang == "auto" or requested_lang in _allowed_languages():
