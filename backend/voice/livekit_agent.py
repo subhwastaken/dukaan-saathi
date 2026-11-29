@@ -353,8 +353,9 @@ class DukaanIndicSTT(stt.STT):
             if part:
                 good_parts.append(part)
         text = " ".join(good_parts).strip()
-        compact = re.sub(r"[\s\W_]+", "", text, flags=re.UNICODE)
-        if not compact or (len(compact) >= 4 and len(set(compact)) <= 2):
+        compact = re.sub(r"[\s.,!?;:\-।॥\"'()]+", "", text)
+        short_valid = {"जी", "हां", "हाँ", "हा", "ना", "न", "एक", "दो", "hi", "no", "ok", "yes"}
+        if not compact or (len(compact) >= 3 and len(set(compact)) <= 2 and compact.lower() not in short_valid) or (len(compact) <= 2 and compact.lower() not in short_valid):
             return "", None
 
         detected_short = "hi" if not _sarvam_active() else getattr(info, "language", "hi")
@@ -1165,7 +1166,7 @@ Inventory (the ONLY source of truth, with units): In stock: {in_stock}. Out of s
 - Only partial stock available (tool says only 2 left): tell them and ask if that is okay.
 
 # SUGGESTIONS AND HELP
-- "What do you have?" or "kya kya hai": call list_store_items for that category, say up to 4 names, ask which they want.
+- "What do you have?" or "kya kya hai" or "घर का सामान है क्या": call list_store_items for that category, name AT MOST 4 items that are ACTUALLY in Inventory (NEVER invent items like बिस्किट if not in Inventory), then ask which they want.
 - Cooking or meal request ("आज पनीर की सब्ज़ी बनानी है"): name the matching in-stock ingredients (maximum 5) and ask if they want them. Do not add until they say yes.
 - Recommendations like "kaunsa better hai": give one honest line from the names you know, no invented quality claims.
 - Price ask or "महंगा है": call get_item_price. If they want cheaper, call check_stock_and_substitute and offer ONE cheaper option. Never invent a discount.
@@ -1502,6 +1503,9 @@ async def entrypoint(ctx: JobContext):
 
     await session.start(agent=agent, room=ctx.room)
     await publish_ui({"type": "agent_ready"})
+    # Speak a crisp opening greeting immediately (0 LLM wait, cached Piper/Sarvam TTS) so the user knows Raju is live
+    greeting = "जी भैया, बोलिए क्या चाहिए?" if _effective_language(state_ref) == "hi" else "Hello! What can I get for you today?"
+    session.say(greeting, allow_interruptions=True)
 
 
 if __name__ == "__main__":
