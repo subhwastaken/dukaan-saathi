@@ -217,23 +217,52 @@ def _pcm_buffer_to_wav(buffer: AudioBuffer) -> bytes:
 
 
 _whisper_model: Optional[Any] = None
+_whisper_backend: Optional[str] = None
+
+
+def _wav_bytes_to_16k_float32(wav_bytes: bytes):
+    import numpy as np
+
+    with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
+        sr = wf.getframerate()
+        nch = wf.getnchannels()
+        raw = wf.readframes(wf.getnframes())
+    if not raw:
+        return np.zeros(0, dtype=np.float32)
+    arr = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+    if nch > 1:
+        arr = arr.reshape(-1, nch).mean(axis=1)
+    if sr != 16000 and len(arr) > 1:
+        new_len = max(1, int(round(len(arr) * 16000 / sr)))
+        arr = np.interp(np.linspace(0.0, 1.0, new_len), np.linspace(0.0, 1.0, len(arr)), arr).astype(np.float32)
+    return arr
 
 
 def _get_whisper():
-    global _whisper_model
+    global _whisper_model, _whisper_backend
     if _sarvam_active():
         return None
     if _whisper_model is None:
-        from faster_whisper import WhisperModel
-
+        # Prefer native Apple Silicon MLX GPU (~0.85s/turn on M4, zero warnings); fall back to faster-whisper on non-MLX hosts
         try:
-            _whisper_model = WhisperModel(
-                "large-v3-turbo",
-                device="mps",
-                compute_type="float16",
-                download_root=settings.WHISPER_MODEL_DIR,
+            import numpy as np
+            import mlx_whisper
+
+            mlx_dir = os.path.abspath(os.path.join(settings.WHISPER_MODEL_DIR, "mlx-large-v3-turbo"))
+            model_ref = mlx_dir if os.path.isdir(mlx_dir) else "mlx-community/whisper-large-v3-turbo"
+            # Pre-warm Metal shaders & populate ModelHolder in RAM before first user turn
+            mlx_whisper.transcribe(
+                np.zeros(3200, dtype=np.float32),
+                path_or_hf_repo=model_ref,
+                language="hi",
+                temperature=0.0,
+                condition_on_previous_text=False,
             )
+            _whisper_model = model_ref
+            _whisper_backend = "mlx"
         except Exception:
+            from faster_whisper import WhisperModel
+
             _whisper_model = WhisperModel(
                 "large-v3-turbo",
                 device="cpu",
@@ -241,22 +270,7 @@ def _get_whisper():
                 cpu_threads=8,
                 download_root=settings.WHISPER_MODEL_DIR,
             )
-        # Pre-warm Metal / CPU kernels so the first live turn avoids shader compile stall
-        try:
-            silent_wav = io.BytesIO()
-            with wave.open(silent_wav, "wb") as wf:
-                wf.setnchannels(1)
-                wf.setsampwidth(2)
-                wf.setframerate(16000)
-                wf.writeframes(b"\x00\x00" * 3200)
-            silent_wav.seek(0)
-            segs, _ = _whisper_model.transcribe(
-                silent_wav, language="hi", beam_size=1, best_of=1, temperature=0.0, vad_filter=False
-            )
-            for _ in segs:
-                pass
-        except Exception:
-            pass
+            _whisper_backend = "faster_whisper"
     return _whisper_model
 
 
@@ -328,37 +342,69 @@ class DukaanIndicSTT(stt.STT):
             if forced_lang == "hi"
             else "Milk, atta, sugar, rice, dal, oil, salt, ghee, tea, coffee."
         )
-        segs, info = model.transcribe(
-            io.BytesIO(wav_bytes),
-            language=forced_lang,
-            beam_size=1,
-            best_of=1,
-            temperature=0.0,
-            vad_filter=False,
-            no_speech_threshold=0.6,
-            log_prob_threshold=-1.0,
-            compression_ratio_threshold=2.2,
-            condition_on_previous_text=False,
-            initial_prompt=prompt,
-        )
         good_parts: List[str] = []
-        for s in segs:
-            if getattr(s, "no_speech_prob", 0.0) > 0.6:
-                continue
-            if getattr(s, "avg_logprob", 0.0) < -1.0:
-                continue
-            if getattr(s, "compression_ratio", 0.0) > 2.2:
-                continue
-            part = (s.text or "").strip()
-            if part:
-                good_parts.append(part)
+        detected_raw: Optional[str] = None
+        if _whisper_backend == "mlx":
+            import mlx_whisper
+
+            audio_f32 = _wav_bytes_to_16k_float32(wav_bytes)
+            if len(audio_f32) == 0:
+                return "", None
+            res = mlx_whisper.transcribe(
+                audio_f32,
+                path_or_hf_repo=model,
+                language=forced_lang,
+                temperature=0.0,
+                condition_on_previous_text=False,
+                compression_ratio_threshold=2.2,
+                logprob_threshold=-1.0,
+                no_speech_threshold=0.6,
+                initial_prompt=prompt,
+            )
+            detected_raw = res.get("language")
+            for s in res.get("segments") or []:
+                if float(s.get("no_speech_prob", 0.0)) > 0.6:
+                    continue
+                if float(s.get("avg_logprob", 0.0)) < -1.0:
+                    continue
+                if float(s.get("compression_ratio", 0.0)) > 2.2:
+                    continue
+                part = (s.get("text") or "").strip()
+                if part:
+                    good_parts.append(part)
+        else:
+            segs, info = model.transcribe(
+                io.BytesIO(wav_bytes),
+                language=forced_lang,
+                beam_size=1,
+                best_of=1,
+                temperature=0.0,
+                vad_filter=False,
+                no_speech_threshold=0.6,
+                log_prob_threshold=-1.0,
+                compression_ratio_threshold=2.2,
+                condition_on_previous_text=False,
+                initial_prompt=prompt,
+            )
+            detected_raw = getattr(info, "language", "hi")
+            for s in segs:
+                if getattr(s, "no_speech_prob", 0.0) > 0.6:
+                    continue
+                if getattr(s, "avg_logprob", 0.0) < -1.0:
+                    continue
+                if getattr(s, "compression_ratio", 0.0) > 2.2:
+                    continue
+                part = (s.text or "").strip()
+                if part:
+                    good_parts.append(part)
+
         text = " ".join(good_parts).strip()
         compact = re.sub(r"[\s.,!?;:\-।॥\"'()]+", "", text)
         short_valid = {"जी", "हां", "हाँ", "हा", "ना", "न", "एक", "दो", "hi", "no", "ok", "yes"}
         if not compact or (len(compact) >= 3 and len(set(compact)) <= 2 and compact.lower() not in short_valid) or (len(compact) <= 2 and compact.lower() not in short_valid):
             return "", None
 
-        detected_short = "hi" if not _sarvam_active() else getattr(info, "language", "hi")
+        detected_short = "hi" if not _sarvam_active() else (detected_raw or "hi")
         return text, detected_short
 
     async def _recognize_impl(
