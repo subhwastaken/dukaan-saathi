@@ -225,20 +225,20 @@ def _get_whisper() -> WhisperModel:
     if _whisper_model is None:
         try:
             _whisper_model = WhisperModel(
-                "small",
+                "large-v3-turbo",
                 device="mps",
                 compute_type="float16",
                 download_root=settings.WHISPER_MODEL_DIR,
             )
         except Exception:
             _whisper_model = WhisperModel(
-                "small",
+                "large-v3-turbo",
                 device="cpu",
                 compute_type="int8",
                 cpu_threads=8,
                 download_root=settings.WHISPER_MODEL_DIR,
             )
-        # Pre-warm Metal / CPU kernels so the first live turn hits ~0.7s instead of paying shader compile cost
+        # Pre-warm Metal / CPU kernels so the first live turn avoids shader compile stall
         try:
             silent_wav = io.BytesIO()
             with wave.open(silent_wav, "wb") as wf:
@@ -247,7 +247,9 @@ def _get_whisper() -> WhisperModel:
                 wf.setframerate(16000)
                 wf.writeframes(b"\x00\x00" * 3200)
             silent_wav.seek(0)
-            segs, _ = _whisper_model.transcribe(silent_wav, beam_size=1, best_of=1, vad_filter=False)
+            segs, _ = _whisper_model.transcribe(
+                silent_wav, language="hi", beam_size=1, best_of=1, temperature=0.0, vad_filter=False
+            )
             for _ in segs:
                 pass
         except Exception:
@@ -1431,4 +1433,11 @@ if __name__ == "__main__":
     os.environ.setdefault("LIVEKIT_URL", settings.LIVEKIT_URL)
     os.environ.setdefault("LIVEKIT_API_KEY", settings.LIVEKIT_API_KEY)
     os.environ.setdefault("LIVEKIT_API_SECRET", settings.LIVEKIT_API_SECRET)
-    cli.run_app(WorkerOptions(entrypoint_fnc=entrypoint, prewarm_fnc=prewarm, num_idle_processes=1))
+    cli.run_app(
+        WorkerOptions(
+            entrypoint_fnc=entrypoint,
+            prewarm_fnc=prewarm,
+            num_idle_processes=1,
+            initialize_process_timeout=30.0,
+        )
+    )
