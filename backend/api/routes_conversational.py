@@ -6,6 +6,7 @@ Handles:
 3. Deterministic Khata & UPI settlement persisted directly into Order + LedgerEntry + stock deduction.
 4. Two-stage WebSocket streaming (instant text/cart -> compressed inline audio).
 """
+import asyncio
 import base64
 import json
 from typing import List, Dict, Any, Optional
@@ -19,7 +20,8 @@ from openai import AsyncOpenAI
 from backend.config import settings
 from backend.db.session import get_db, AsyncSessionLocal
 from backend.db.models import CatalogItem, Customer
-from backend.db.ledger import calculate_customer_balance, settle_voice_order
+from backend.db.ledger import calculate_customer_balance, record_payment_entry, settle_voice_order, to_decimal
+from backend.agents.band_bus import post_to_band_room
 from backend.api.routes_events import event_manager
 from backend.payments.razorpay_client import create_live_razorpay_qr, fetch_razorpay_link_status
 from backend.voice.tts_engine import synthesize_speech
@@ -56,10 +58,11 @@ class ConversationalTurnRequest(BaseModel):
 
 class VoiceUpiSettleRequest(BaseModel):
     customer_id: Optional[int] = None
-    cart: List[Dict[str, Any]]
+    cart: List[Dict[str, Any]] = []
     language: str = "hi"
     reference_id: Optional[str] = None
     payment_method: str = "razorpay_upi"
+    khata_payment_amount: Optional[float] = None
 
 
 class LiveKitTokenRequest(BaseModel):
@@ -351,7 +354,41 @@ async def settle_voice_upi(
     req: VoiceUpiSettleRequest,
     session: AsyncSession = Depends(get_db),
 ):
-    """Persists a completed Voice Mode Razorpay UPI checkout into Order + LedgerEntry + stock."""
+    """Persists a completed Voice Mode Razorpay UPI checkout (cart order OR Khata due repayment) into Neon DB."""
+    if not req.cart and req.khata_payment_amount and req.khata_payment_amount > 0:
+        if req.customer_id is None:
+            raise HTTPException(status_code=400, detail="Customer ID required for Khata repayment")
+        cust = (await session.execute(select(Customer).where(Customer.id == req.customer_id))).scalar_one_or_none()
+        if not cust:
+            raise HTTPException(status_code=404, detail="Customer not found")
+        pay_dec = to_decimal(req.khata_payment_amount)
+        await record_payment_entry(
+            session=session,
+            customer_id=cust.id,
+            order_id=None,
+            amount=pay_dec,
+            reference_id=req.reference_id,
+            approved_by_vendor=True,
+            notes=f"Voice Mode {req.payment_method} Khata repayment",
+        )
+        await session.commit()
+        new_bal = float(await calculate_customer_balance(session, cust.id))
+        asyncio.create_task(
+            post_to_band_room(
+                sender_role="merchant",
+                content=f"[KHATA REPAYMENT] {cust.name} paid ₹{float(pay_dec):.0f} via {req.payment_method}. Remaining Khata balance: ₹{new_bal:.0f}.",
+                mention_roles=["owner"],
+            )
+        )
+        await event_manager.broadcast("ledger_updated", {"customer_id": cust.id, "new_balance": new_bal})
+        return {
+            "status": "paid",
+            "khata_repayment": True,
+            "customer_id": cust.id,
+            "amount": float(pay_dec),
+            "new_balance": new_bal,
+        }
+
     target_customer_id = req.customer_id
     if target_customer_id is None:
         walkin = (

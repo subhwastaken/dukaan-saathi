@@ -249,9 +249,13 @@ export default function DukaanSaathiVoicePage() {
     const paymentMethod =
       activeMode === "card" ? "razorpay_card" : "razorpay_upi";
     const snapshot = [...cartRef.current];
-    const paidTotal = snapshot.reduce((acc, i) => acc + i.price * i.qty, 0);
+    const isKhataRepayment = snapshot.length === 0 && (razorpayLink?.amount ?? 0) > 0;
+    const paidTotal = isKhataRepayment
+      ? Number(razorpayLink?.amount ?? 0)
+      : snapshot.reduce((acc, i) => acc + i.price * i.qty, 0);
     setIsRazorpayOpen(false);
     setRazorpayLink(null);
+    let updatedBalance: number | undefined = undefined;
     try {
       const res = await fetch(`${BACKEND_URL}/api/voice/settle-upi`, {
         method: "POST",
@@ -262,10 +266,12 @@ export default function DukaanSaathiVoicePage() {
           language: langRef.current,
           reference_id: referenceId || undefined,
           payment_method: paymentMethod,
+          khata_payment_amount: isKhataRepayment ? paidTotal : undefined,
         }),
       });
       if (res.ok) {
         const info = await res.json();
+        updatedBalance = typeof info.new_balance === "number" ? info.new_balance : undefined;
         setCustomer((prev) =>
           prev
             ? {
@@ -275,18 +281,24 @@ export default function DukaanSaathiVoicePage() {
             : prev
         );
         setKhataNotification(
-          `Razorpay ${activeMode === "card" ? "Card" : "UPI"} payment confirmed! Order #${info.order_id} (₹${paidTotal.toFixed(0)}) recorded.`
+          isKhataRepayment
+            ? `Khata repayment of ₹${paidTotal.toFixed(0)} confirmed! Remaining balance: ₹${(info.new_balance ?? 0).toFixed(0)}.`
+            : `Razorpay ${activeMode === "card" ? "Card" : "UPI"} payment confirmed! Order #${info.order_id} (₹${paidTotal.toFixed(0)}) recorded.`
         );
         setTimeout(() => setKhataNotification(null), 6000);
         refreshCustomers();
       }
     } catch { }
-    setCart([]);
-    publishLiveKitData({ type: "sync_cart", cart: [] });
+    if (!isKhataRepayment) {
+      setCart([]);
+      publishLiveKitData({ type: "sync_cart", cart: [] });
+    }
     publishLiveKitData({
       type: "upi_paid",
       amount: paidTotal,
       payment_mode: activeMode,
+      khata_repayment: isKhataRepayment,
+      new_balance: updatedBalance,
     });
     settlingUpiRef.current = false;
   };
