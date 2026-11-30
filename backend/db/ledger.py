@@ -220,6 +220,27 @@ async def _record_band_audit_trail(
     session.add_all([m1, m2, m3])
     await session.flush()
 
+    # Mirror the live agent-to-agent handoff into the real BAND Room (app.band.ai) without blocking checkout
+    try:
+        import asyncio
+        from backend.agents.band_bus import post_to_band_room
+
+        item_str = ", ".join(f"{i.get('qty', 1):g} {i.get('unit', '')} {i.get('name', '')}".strip() for i in items[:5])
+        async def _mirror_band():
+            await post_to_band_room(
+                sender_role="voice",
+                content=f"[ORDER #{order.id} PROPOSAL] {item_str} | Total ₹{float(total):.0f} | Payment: {payment_method.upper()}",
+                mention_roles=["merchant"],
+            )
+            await post_to_band_room(
+                sender_role="merchant",
+                content=f"[ORDER #{order.id} APPROVED] Stock deducted & ledger recorded (₹{float(total):.0f}, {payment_method.upper()}).",
+                mention_roles=["voice", "owner"],
+            )
+        asyncio.create_task(_mirror_band())
+    except Exception:
+        pass
+
 
 async def settle_voice_order(
     session: AsyncSession,

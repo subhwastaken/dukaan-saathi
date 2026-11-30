@@ -54,9 +54,19 @@ class Settings(BaseSettings):
     RAZORPAY_KEY_SECRET: str = Field(default="rzp_test_mock_secret")
     RAZORPAY_WEBHOOK_SECRET: str = Field(default="rzp_webhook_mock_secret")
 
-    # Sponsors
+    # Sponsors: Live BAND (app.band.ai) + Lyzr AI
     BAND_API_KEY: str = Field(default="")
     BAND_ROOM_ID: str = "dukaan-saathi-kirana-main"
+    BAND_CHAT_ID: str = Field(default="")
+    BAND_OWNER_ID: str = Field(default="")
+    BAND_OWNER_HANDLE: str = Field(default="")
+    BAND_VOICE_AGENT_ID: str = Field(default="")
+    BAND_VOICE_AGENT_HANDLE: str = Field(default="")
+    BAND_VOICE_AGENT_KEY: str = Field(default="")
+    BAND_MERCHANT_AGENT_ID: str = Field(default="")
+    BAND_MERCHANT_AGENT_HANDLE: str = Field(default="")
+    BAND_MERCHANT_AGENT_KEY: str = Field(default="")
     LYZR_API_KEY: str = Field(default="")
+    LYZR_AGENT_ID: str = Field(default="")
 
 settings = Settings()

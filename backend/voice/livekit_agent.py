@@ -41,6 +41,7 @@ from livekit.plugins import openai as lk_openai
 from livekit.plugins import silero
 
 from backend.config import settings
+from backend.agents.band_bus import post_to_band_room
 from backend.db.ledger import calculate_customer_balance, settle_voice_order
 from backend.db.models import CatalogItem, Customer
 from backend.db.seed import seed_database
@@ -840,10 +841,18 @@ class DukaanSaathiAgent(Agent):
 
     @function_tool()
     async def flag_for_owner(self, context: RunContext, reason: str) -> str:
-        """Log and flag a customer issue (delivery, refund, return, wrong/expired product, wholesale) for the store owner at the counter."""
+        """Log and flag a customer issue (delivery, refund, return, wrong/expired product, wholesale) for the store owner in BAND Desktop."""
         clean_reason = (reason or "").strip() or "Customer needs owner assistance"
+        cname = self._state.get("customer_name") or "Walk-in Customer"
         await self._publish({"type": "owner_flag", "reason": clean_reason})
-        return f"Flagged for the store owner: {clean_reason}. Ask the customer politely to speak at the counter."
+        asyncio.create_task(
+            post_to_band_room(
+                sender_role="voice",
+                content=f"[OWNER ESCALATION] Customer ({cname}) needs counter assistance: {clean_reason}",
+                mention_roles=["owner", "merchant"],
+            )
+        )
+        return f"Flagged for the store owner in BAND: {clean_reason}. Ask the customer politely to speak at the counter."
 
     @function_tool()
     async def add_to_cart(self, context: RunContext, item_name: str, qty: float = 1.0) -> str:
