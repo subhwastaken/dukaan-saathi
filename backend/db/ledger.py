@@ -311,6 +311,18 @@ async def settle_voice_order(
     credit_limit = to_decimal(customer.credit_limit)
     headroom = max(Decimal("0.00"), credit_limit - current_balance)
 
+    item_summary = ", ".join(
+        f"{i['qty']:g} {i['unit']} {i['name']}".strip() for i in normalized_items[:4]
+    )
+    if len(normalized_items) > 4:
+        item_summary += f" +{len(normalized_items) - 4} more"
+
+    def _order_note(method_label: str) -> str:
+        clean_raw = (raw_transcript or "").strip()
+        if clean_raw and not clean_raw.startswith(("LiveKit Voice", "Voice Mode", "Voice Cash")):
+            return clean_raw
+        return f"{customer.name} ordered {item_summary} — {method_label}."
+
     if payment_method == "udhaar":
         if total > headroom:
             return False, {
@@ -323,7 +335,7 @@ async def settle_voice_order(
 
         order = Order(
             customer_id=customer.id,
-            raw_transcript=raw_transcript or "Voice Mode Khata settlement",
+            raw_transcript=_order_note(f"₹{float(total):.0f} added to Khata"),
             detected_language=language,
             items_json=normalized_items,
             total_amount=total,
@@ -341,7 +353,7 @@ async def settle_voice_order(
             order_id=order.id,
             amount=total,
             approved_by_vendor=True,
-            notes=f"Voice Mode Khata Order #{order.id}",
+            notes=f"Khata Order #{order.id} ({customer.name})",
         )
         await deduct_catalog_stock(session, normalized_items)
         await _record_band_audit_trail(
@@ -362,7 +374,7 @@ async def settle_voice_order(
     if payment_method == "cash":
         order = Order(
             customer_id=customer.id,
-            raw_transcript=raw_transcript or "Voice Mode Cash settlement",
+            raw_transcript=_order_note(f"paid ₹{float(total):.0f} in Cash at counter"),
             detected_language=language,
             items_json=normalized_items,
             total_amount=total,
@@ -395,9 +407,10 @@ async def settle_voice_order(
         if payment_method in ("razorpay_upi", "razorpay_card", "razorpay_test")
         else "razorpay_upi"
     )
+    pay_label = "Card" if resolved_method == "razorpay_card" else "UPI"
     order = Order(
         customer_id=customer.id,
-        raw_transcript=raw_transcript or f"Voice Mode {resolved_method} settlement",
+        raw_transcript=_order_note(f"paid ₹{float(total):.0f} via {pay_label}"),
         detected_language=language,
         items_json=normalized_items,
         total_amount=total,

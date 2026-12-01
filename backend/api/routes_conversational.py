@@ -414,7 +414,7 @@ async def settle_voice_upi(
         customer_id=target_customer_id,
         cart_items=req.cart,
         payment_method=req.payment_method,
-        raw_transcript=f"Voice Mode {req.payment_method} payment",
+        raw_transcript="",
         language=req.language,
         reference_id=req.reference_id,
     )

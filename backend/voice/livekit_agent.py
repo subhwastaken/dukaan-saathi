@@ -1139,7 +1139,7 @@ class DukaanSaathiAgent(Agent):
                 customer_id=cid,
                 cart_items=cart,
                 payment_method="cash",
-                raw_transcript=f"Voice Cash Order ({cname})",
+                raw_transcript="",
                 language=_effective_language(self._state),
             )
 
@@ -1197,7 +1197,7 @@ class DukaanSaathiAgent(Agent):
                 customer_id=cid,
                 cart_items=cart,
                 payment_method="udhaar",
-                raw_transcript=f"LiveKit Voice Khata settlement ({cname})",
+                raw_transcript="",
                 language=_effective_language(self._state),
             )
 
@@ -1362,7 +1362,7 @@ def _render_system_instructions(state_ref: Dict[str, Any]) -> str:
 Tool arguments (item_name) are ALWAYS the exact English name from the inventory list, even when you speak Hindi.
 
 # VOICE STYLE
-- Everything you write is spoken aloud. Plain spoken words only: no markdown, asterisks, lists, emojis, XML, hash symbols (#), or symbols. Speak natural Indian item names without repeating words (say "इंजन सरसों का तेल", never "इंजन सरसों सरसों ऑयल").
+- Everything you write is spoken aloud. Plain spoken words only: no markdown, asterisks, lists, emojis, XML, hash symbols (#), or symbols. Speak natural Indian item names without repeating words (say "फॉर्च्यून सरसों का तेल", never "फॉर्च्यून सरसों सरसों ऑयल").
 - 1 to 2 short sentences, strictly under 20 words. NEVER read long lists: mention AT MOST 4 items or categories, then ask what they need.
 - Do not introduce yourself. Greet warmly and ask what they need. Say your name only if asked.
 - Accept any nickname the customer gives you without correcting them.

@@ -25,7 +25,7 @@ KIRANA_CATALOG = [
     # Oils & Ghee
     {"sku": "SKU-OIL-00", "name": "Saffola Gold Oil", "category": "Edible Oil", "unit": "litre", "price": 165.00, "stock": 0, "aliases": ["saffola", "saffola oil", "saffola gold"]},
     {"sku": "SKU-OIL-01", "name": "Fortune Sunlite Sunflower Oil", "category": "Edible Oil", "unit": "litre", "price": 135.00, "stock": 45, "aliases": ["tel", "oil", "sunflower oil", "fortune oil", "meetha tel"]},
-    {"sku": "SKU-OIL-02", "name": "Engine Sarson Mustard Oil", "category": "Edible Oil", "unit": "litre", "price": 160.00, "stock": 35, "aliases": ["sarson tel", "mustard oil", "kacche ghani tel", "sasive enne"]},
+    {"sku": "SKU-OIL-02", "name": "Fortune Kachi Ghani Mustard Oil", "category": "Edible Oil", "unit": "litre", "price": 160.00, "stock": 35, "aliases": ["sarson tel", "sarson ka tel", "mustard oil", "fortune mustard oil", "kachi ghani", "sasive enne"]},
     {"sku": "SKU-GHE-01", "name": "Amul Pure Ghee", "category": "Dairy & Ghee", "unit": "kg", "price": 620.00, "stock": 20, "aliases": ["ghee", "desi ghee", "amul ghee", "tuppa"]},
     {"sku": "SKU-GHE-02", "name": "Nandini Pure Cow Ghee", "category": "Dairy & Ghee", "unit": "kg", "price": 590.00, "stock": 25, "aliases": ["nandini ghee", "cow ghee", "karnataka ghee"]},
 
