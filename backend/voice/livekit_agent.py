@@ -1689,7 +1689,10 @@ async def entrypoint(ctx: JobContext):
         tts=DukaanHybridTTS(state_ref),
         turn_detection="vad",
         allow_interruptions=True,
-        min_endpointing_delay=0.40,
+        aec_warmup_duration=0.0,
+        discard_audio_if_uninterruptible=False,
+        min_interruption_duration=0.35,
+        min_endpointing_delay=0.35,
         preemptive_generation=False,
         max_tool_steps=4,
     )
