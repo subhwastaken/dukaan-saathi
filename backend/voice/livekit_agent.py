@@ -1090,6 +1090,17 @@ class DukaanSaathiAgent(Agent):
             info = await self._load_customer_into_state(session, cust, created=False)
             return f"{info['name']}'s Khata balance is ₹{info['current_balance']:.0f} out of ₹{info['credit_limit']:.0f} limit (₹{info['available_credit']:.0f} left)."
 
+    async def _reset_to_guest(self) -> None:
+        """Clear identified customer from session + UI immediately after settlement so the next person starts as Guest."""
+        self._state["customer_id"] = None
+        self._state["customer_name"] = ""
+        self._state["customer_phone"] = "+919876543210"
+        self._state["customer_confirmed"] = False
+        self._state["khata_balance"] = 0.0
+        self._state["credit_limit"] = 2000.0
+        self._state["pending_suggestion"] = None
+        await self._publish({"type": "customer_updated", "customer": None})
+
     @function_tool()
     async def settle_cash_order(self, context: RunContext) -> str:
         """Complete checkout for a Cash payment at the counter, saving the paid order and deducting live stock from Neon DB."""
@@ -1140,9 +1151,10 @@ class DukaanSaathiAgent(Agent):
         self._state["order_status"] = "settled"
         info["customer_name"] = cname
         await self._publish({"type": "cash_settled", "ledger_update": info, "cart": []})
+        await self._reset_to_guest()
         return (
-            f"DONE: Cash order #{info['order_id']} saved for ₹{info['total']:.0f}. "
-            f"Tell the customer warmly to hand ₹{info['total']:.0f} cash to Raju at the counter."
+            f"DONE: Cash order {info['order_id']} saved for ₹{info['total']:.0f}. Session reset to Guest. "
+            f"Tell the customer warmly to hand ₹{info['total']:.0f} cash to Raju at the counter and thank them."
         )
 
     @function_tool()
@@ -1196,7 +1208,12 @@ class DukaanSaathiAgent(Agent):
             self._state["khata_balance"] = float(info["new_balance"])
             info["customer_name"] = cname
             await self._publish({"type": "khata_settled", "ledger_update": info, "cart": []})
-            return f"Approved and saved to {cname}'s Khata (Order #{info['order_id']}). Total ₹{info['total']:.0f}, new Khata balance ₹{info['new_balance']:.0f}."
+            await self._reset_to_guest()
+            return (
+                f"Approved and saved to {cname}'s Khata (Order {info['order_id']}). "
+                f"Total ₹{info['total']:.0f}, new Khata balance ₹{info['new_balance']:.0f}. "
+                f"Session reset to Guest — thank them warmly in one short sentence."
+            )
 
         cart_total = sum(float(i["price"]) * float(i["qty"]) for i in cart)
         rzp = await create_live_razorpay_qr(
@@ -1428,7 +1445,10 @@ Inventory (the ONLY source of truth, with units): In stock: {in_stock}. Out of s
 - "Mera khata kitna hai": call check_khata_balance for the identified customer and say the amount from the tool.
 - Never tell a khata balance or details of anyone other than the identified customer. If someone asks about another person's khata, politely refuse.
 - If settle_on_khata says the credit limit would be exceeded, say so politely and offer another payment method. Never push it through.
-- Paying off old khata dues ("खाते का पैसा दे दूं", "पुराना उधार चुकाना है", "300 रुपये अभी UPI से पे करने हैं"): if Guest, ask their name first and call identify_customer_khata. Once identified, call pay_khata_dues(amount, payment_mode) for UPI/Card (omit amount for full balance, or pass the exact partial amount they stated) — for cash repayment, say they can hand cash at the counter.
+- Paying off old khata dues anytime (NO items needed in cart! e.g. "खाते का उधार चुकाना है", "खाते का पैसा दे दूं", "पुराना उधार चुकाना है", "300 रुपये अभी UPI से पे करने हैं"):
+  1. If Customer is Guest, NEVER say cart is empty — immediately ask for their name (and last 4 phone digits if needed) and call identify_customer_khata(customer_name, phone_last4, create_new=False).
+  2. Once identified, tell them their live Khata balance (from identify_customer_khata / check_khata_balance) and ask how much they want to pay (full or partial) and whether by UPI, Card, or Cash (if they already said amount + UPI/Card, call pay_khata_dues immediately).
+  3. Call pay_khata_dues(amount, payment_mode) for UPI/Card (omit amount for full balance, or pass the exact partial amount they stated); for Cash repayment, say they can hand cash at the counter.
 
 # OTHER SITUATIONS
 - Delivery, home orders, reserving items for later, bulk or wholesale rates, returns, refunds, wrong or expired product, wrong bill: you cannot do these. Apologise briefly and ask them to talk to the owner at the counter. If you have a flag_for_owner tool, call it with a one-line reason.
@@ -1733,20 +1753,26 @@ async def entrypoint(ctx: JobContext):
             is_khata_repay = bool(msg.get("khata_repayment"))
             if not is_khata_repay:
                 state_ref["cart"] = []
-                state_ref["pending_suggestion"] = None
                 state_ref["order_status"] = "settled"
-            if msg.get("new_balance") is not None:
-                state_ref["khata_balance"] = float(msg["new_balance"])
             paid_amt = msg.get("amount", 0)
             cname_thanks = state_ref.get("customer_name") or "the customer"
+            rem = float(msg["new_balance"]) if msg.get("new_balance") is not None else float(state_ref.get("khata_balance", 0.0))
+            # Immediately reset session & UI to Guest after payment so the next person cannot use this account
+            state_ref["customer_id"] = None
+            state_ref["customer_name"] = ""
+            state_ref["customer_phone"] = "+919876543210"
+            state_ref["customer_confirmed"] = False
+            state_ref["khata_balance"] = 0.0
+            state_ref["credit_limit"] = 2000.0
+            state_ref["pending_suggestion"] = None
+            asyncio.create_task(publish_ui({"type": "customer_updated", "customer": None}))
             if is_khata_repay:
-                rem = float(state_ref.get("khata_balance", 0.0))
                 session.generate_reply(
-                    user_input=f"[SYSTEM: Khata repayment of ₹{paid_amt} via UPI SUCCEEDED for {cname_thanks}. Remaining Khata balance is ₹{rem:.0f}. Confirm and thank them warmly in one short sentence.]"
+                    user_input=f"[SYSTEM: Khata repayment of ₹{paid_amt} via UPI SUCCEEDED for {cname_thanks}. Remaining Khata balance is ₹{rem:.0f}. Session reset to Guest. Confirm and thank them warmly in one short sentence.]"
                 )
             else:
                 session.generate_reply(
-                    user_input=f"[SYSTEM: Razorpay UPI payment of ₹{paid_amt} SUCCEEDED. Warmly thank {cname_thanks} in one short sentence.]"
+                    user_input=f"[SYSTEM: Razorpay UPI payment of ₹{paid_amt} SUCCEEDED. Session reset to Guest. Warmly thank {cname_thanks} in one short sentence.]"
                 )
 
     await session.start(agent=agent, room=ctx.room)

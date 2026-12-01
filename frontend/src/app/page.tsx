@@ -468,6 +468,11 @@ export default function DukaanSaathiVoicePage() {
               `Khata active: ${updated.name} (Due ₹${updated.currentKhata.toFixed(0)} / Limit ₹${updated.creditLimit})`
             );
             setTimeout(() => setKhataNotification(null), 4000);
+          } else if (msg.type === "customer_updated" && !msg.customer) {
+            setCustomer(null);
+            setCustomerConfirmed(false);
+            customerConfirmedRef.current = false;
+            refreshCustomers();
           } else if (msg.type === "khata_settled" && msg.ledger_update) {
             setCart([]);
             setCustomer((prev) =>
