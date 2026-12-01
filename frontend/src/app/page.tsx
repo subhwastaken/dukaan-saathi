@@ -1201,13 +1201,11 @@ export default function DukaanSaathiVoicePage() {
             <div className="mt-3.5 flex-1 min-h-0 overflow-y-auto pr-1 space-y-2.5">
               {cart.length === 0 ? (
                 <div className="text-center py-8 text-slate-500 text-xs flex flex-col items-center justify-center h-full">
-                  <div className="w-28 h-28 rounded-2xl bg-[#FAFBFD] border border-slate-200/80 p-2 mb-3 shadow-sm">
-                    <img
-                      src="/assets/kirana-soundbox.svg"
-                      alt="Empty Kirana Counter"
-                      className="w-full h-full object-contain"
-                    />
-                  </div>
+                  <img
+                    src="/assets/kirana-soundbox.svg"
+                    alt="Empty Kirana Counter"
+                    className="w-32 h-32 object-contain mb-2 select-none pointer-events-none"
+                  />
                   <p className="text-[#13121E] font-bold text-sm">
                     Your cart is empty
                   </p>
