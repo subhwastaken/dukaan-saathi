@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useRef } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -29,15 +29,6 @@ interface OrderItem {
   line_total: number;
 }
 
-interface BandMessageItem {
-  id: number;
-  sender: string;
-  recipient: string;
-  type: string;
-  payload: any;
-  timestamp: string;
-}
-
 interface Order {
   id: number;
   customer_id: number;
@@ -50,7 +41,6 @@ interface Order {
   upfront_razorpay_amount: number;
   payment_method: string;
   status: string;
-  band_negotiation_history?: BandMessageItem[];
   created_at: string;
 }
 
@@ -153,12 +143,18 @@ export default function VendorDashboard() {
     customerId: number;
     customerName: string;
     text: string;
+    telegramSent?: boolean;
+    paymentUrl?: string | null;
+    telegramReason?: string | null;
   } | null>(null);
   const [copiedReminder, setCopiedReminder] = useState(false);
+  const [reminderDay, setReminderDay] = useState<number>(1);
+  const [reminderEnabled, setReminderEnabled] = useState<boolean>(true);
+  const [sendingAllReminders, setSendingAllReminders] = useState<boolean>(false);
+  const [reminderBanner, setReminderBanner] = useState<string | null>(null);
 
   // Inventory quick-update & add-item state
-  const pendingSyncRef = useRef<Map<number, NodeJS.Timeout>>(new Map());
-  const activeStockMap = useRef<Map<number, number>>(new Map());
+  const [updatingItemId, setUpdatingItemId] = useState<number | null>(null);
   const [showAddForm, setShowAddForm] = useState(false);
   const [isAddingItem, setIsAddingItem] = useState(false);
   const [inventoryNotice, setInventoryNotice] = useState<string | null>(null);
@@ -183,14 +179,7 @@ export default function VendorDashboard() {
 
       setOrders(nextOrders);
       setCustomers(nextCustomers);
-      setCatalog(
-        nextCatalog.map((c) => {
-          if (activeStockMap.current.has(c.id)) {
-            return { ...c, stock_qty: activeStockMap.current.get(c.id)! };
-          }
-          return c;
-        })
-      );
+      setCatalog(nextCatalog);
 
       setSelectedOrder((prev) => {
         if (nextOrders.length === 0) return null;
@@ -266,7 +255,10 @@ export default function VendorDashboard() {
         setReminderDraft({
           customerId: cust.id,
           customerName: cust.name,
-          text: data.draft_text,
+          text: data.draft_text || data.draft || "No balance due.",
+          telegramSent: Boolean(data.telegram_sent),
+          paymentUrl: data.payment_url || null,
+          telegramReason: data.telegram_reason || null,
         });
       }
     } catch {
@@ -274,37 +266,83 @@ export default function VendorDashboard() {
     }
   };
 
-  const handleUpdateStock = (item: CatalogItem, delta: number) => {
-    const currentQty =
-      activeStockMap.current.get(item.id) ?? Number(item.stock_qty);
-    const nextQty = Math.max(0, currentQty + delta);
-    activeStockMap.current.set(item.id, nextQty);
+  useEffect(() => {
+    fetch(`${BACKEND_URL}/api/customers/reminder-schedule`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d && typeof d.day_of_month === "number") {
+          setReminderDay(d.day_of_month);
+          setReminderEnabled(Boolean(d.enabled));
+        }
+      })
+      .catch(() => {});
+  }, []);
 
-    // Instant optimistic update with zero freeze
+  const handleSaveReminderDay = async (nextDay: number, nextEnabled: boolean) => {
+    setReminderDay(nextDay);
+    setReminderEnabled(nextEnabled);
+    try {
+      const res = await fetch(`${BACKEND_URL}/api/customers/reminder-schedule`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ day_of_month: nextDay, enabled: nextEnabled }),
+      });
+      if (res.ok) {
+        setReminderBanner(
+          nextEnabled
+            ? `Auto-reminder set for day ${nextDay} of every month.`
+            : "Monthly auto-reminder paused."
+        );
+        setTimeout(() => setReminderBanner(null), 4000);
+      }
+    } catch {}
+  };
+
+  const handleSendAllReminders = async () => {
+    setSendingAllReminders(true);
+    try {
+      const res = await fetch(`${BACKEND_URL}/api/customers/send-due-reminders`, {
+        method: "POST",
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setReminderBanner(
+          data.sent_count > 0
+            ? `Sent Telegram payment link to ${data.sent_count} customer(s)${data.skipped_count ? ` (${data.skipped_count} without Telegram)` : ""}.`
+            : data.skipped_count > 0
+            ? `${data.skipped_count} customer(s) have dues, but haven't linked Telegram yet.`
+            : "All customer Khata balances are ₹0 — no reminders needed."
+        );
+        setTimeout(() => setReminderBanner(null), 6000);
+      }
+    } catch {
+      setReminderBanner("Failed to send reminders. Check backend connection.");
+      setTimeout(() => setReminderBanner(null), 4000);
+    } finally {
+      setSendingAllReminders(false);
+    }
+  };
+
+  const handleUpdateStock = async (item: CatalogItem, delta: number) => {
+    const nextQty = Math.max(0, Number(item.stock_qty) + delta);
+    setUpdatingItemId(item.id);
     setCatalog((prev) =>
       prev.map((c) => (c.id === item.id ? { ...c, stock_qty: nextQty } : c))
     );
-
-    // Debounce the backend sync by 350ms so rapid consecutive clicks merge into 1 clean write
-    if (pendingSyncRef.current.has(item.id)) {
-      clearTimeout(pendingSyncRef.current.get(item.id)!);
-    }
-    const timer = setTimeout(async () => {
-      pendingSyncRef.current.delete(item.id);
-      const finalQty = activeStockMap.current.get(item.id) ?? nextQty;
-      try {
-        await fetch(`${BACKEND_URL}/api/catalog/${item.id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ stock_qty: finalQty }),
-        });
-      } catch (err) {
-        console.error("Failed to sync stock to backend:", err);
-      } finally {
-        activeStockMap.current.delete(item.id);
+    try {
+      const res = await fetch(`${BACKEND_URL}/api/catalog/${item.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ stock_qty: nextQty }),
+      });
+      if (res.ok) {
+        await fetchData();
       }
-    }, 350);
-    pendingSyncRef.current.set(item.id, timer);
+    } catch {
+      await fetchData();
+    } finally {
+      setUpdatingItemId(null);
+    }
   };
 
   const handleAddItem = async (e: React.FormEvent) => {
@@ -734,57 +772,6 @@ export default function VendorDashboard() {
                       </span>
                     </div>
                   </div>
-
-                  {/* BAND Multi-Agent Negotiation & Audit Trail */}
-                  {selectedOrder.band_negotiation_history &&
-                    selectedOrder.band_negotiation_history.length > 0 && (
-                      <div className="rounded-2xl border border-indigo-100 bg-gradient-to-br from-indigo-50/40 via-white to-sky-50/30 p-4 space-y-3">
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-bold text-[#4F46E5] flex items-center gap-1.5">
-                            <Sparkle weight="duotone" className="w-3.5 h-3.5 text-[#F97316]" />
-                            BAND Multi-Agent Audit Trail
-                          </span>
-                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-[#4F46E5] border border-indigo-200/60">
-                            Lyzr + Finch Verified
-                          </span>
-                        </div>
-                        <div className="space-y-2">
-                          {selectedOrder.band_negotiation_history.map((msg, mIdx) => (
-                            <div
-                              key={mIdx}
-                              className="p-2.5 rounded-xl bg-white/90 border border-slate-200/70 text-[11px] shadow-xs flex flex-col gap-1"
-                            >
-                              <div className="flex items-center justify-between text-slate-500 text-[10px]">
-                                <span className="font-semibold text-slate-800">
-                                  {msg.sender} → {msg.recipient}
-                                </span>
-                                <span className="px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 font-mono text-[9px]">
-                                  {msg.type}
-                                </span>
-                              </div>
-                              {msg.payload?.decision && (
-                                <p className="text-slate-700 text-[11px]">
-                                  {msg.payload.decision}
-                                </p>
-                              )}
-                              {msg.payload?.finch_skills && (
-                                <div className="flex items-center gap-1 mt-0.5">
-                                  <span className="text-[9px] text-slate-400 font-medium">Skills:</span>
-                                  {msg.payload.finch_skills.map((s: string, sIdx: number) => (
-                                    <span
-                                      key={sIdx}
-                                      className="text-[9px] px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200/60"
-                                    >
-                                      {s}
-                                    </span>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
                 </div>
               ) : (
                 <div className="p-12 text-center text-slate-500 text-xs bg-white/70 backdrop-blur-md border border-white/90 shadow-[0_12px_36px_-12px_rgba(30,32,51,0.06)] rounded-[24px]">
@@ -798,17 +785,56 @@ export default function VendorDashboard() {
         {/* Tab 2: Customer Khata */}
         {activeTab === "ledger" && (
           <div className="rounded-[24px] bg-white/80 backdrop-blur-md border border-white/90 shadow-[0_12px_36px_-12px_rgba(30,32,51,0.08)] overflow-hidden">
-            <div className="p-5 border-b border-slate-200/75 flex items-center justify-between">
+            <div className="p-5 border-b border-slate-200/75 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="font-bold text-[#13121E] text-base tracking-tight">
                   Customer Khata
                 </h3>
                 <p className="text-xs text-slate-600">
-                  Track store credit limits, balances due, and send polite
+                  Track store credit limits, balances due, and send Telegram UPI
                   payment reminders
                 </p>
               </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <label className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-100/90 border border-slate-200 text-slate-700 font-medium">
+                  <input
+                    type="checkbox"
+                    checked={reminderEnabled}
+                    onChange={(e) =>
+                      handleSaveReminderDay(reminderDay, e.target.checked)
+                    }
+                    className="accent-[#4F46E5] cursor-pointer"
+                  />
+                  <span>Auto-remind on day</span>
+                  <select
+                    value={reminderDay}
+                    onChange={(e) =>
+                      handleSaveReminderDay(Number(e.target.value), reminderEnabled)
+                    }
+                    className="bg-white border border-slate-300 rounded-md px-1.5 py-0.5 text-xs font-semibold text-[#13121E] cursor-pointer"
+                  >
+                    {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => (
+                      <option key={d} value={d}>
+                        {d}
+                      </option>
+                    ))}
+                  </select>
+                  <span>monthly</span>
+                </label>
+                <button
+                  onClick={handleSendAllReminders}
+                  disabled={sendingAllReminders}
+                  className="px-3.5 py-1.5 rounded-full bg-[#4F46E5] hover:bg-[#4338CA] disabled:opacity-50 text-white font-semibold text-xs shadow-xs transition-colors cursor-pointer"
+                >
+                  {sendingAllReminders ? "Sending..." : "Send All Due Reminders"}
+                </button>
+              </div>
             </div>
+            {reminderBanner && (
+              <div className="px-5 py-2.5 bg-indigo-50 border-b border-indigo-200/70 text-xs font-medium text-indigo-800">
+                {reminderBanner}
+              </div>
+            )}
 
             {customers.length === 0 ? (
               <div className="p-10 text-center text-slate-500 text-xs">
@@ -876,18 +902,43 @@ export default function VendorDashboard() {
             {/* Payment Reminder Draft Card */}
             {reminderDraft && (
               <div className="p-5 border-t border-slate-200/80 bg-gradient-to-r from-indigo-50/70 via-white/85 to-orange-50/60 space-y-2.5">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-semibold text-[#4F46E5] flex items-center gap-1.5">
-                    <Sparkle
-                      weight="duotone"
-                      className="w-4 h-4 text-[#F97316]"
-                    />
-                    Payment Reminder for {reminderDraft.customerName}
-                  </span>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-semibold text-[#4F46E5] flex items-center gap-1.5">
+                      <Sparkle
+                        weight="duotone"
+                        className="w-4 h-4 text-[#F97316]"
+                      />
+                      Payment Reminder for {reminderDraft.customerName}
+                    </span>
+                    {reminderDraft.telegramSent ? (
+                      <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-semibold text-[11px]">
+                        ✓ Sent on Telegram with UPI Payment Link
+                      </span>
+                    ) : reminderDraft.telegramReason ? (
+                      <span className="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 font-medium text-[11px]">
+                        {reminderDraft.telegramReason}
+                      </span>
+                    ) : null}
+                  </div>
                   <div className="flex items-center gap-2">
+                    {reminderDraft.paymentUrl && (
+                      <a
+                        href={reminderDraft.paymentUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-3 py-1 rounded-full bg-indigo-600 text-white text-xs font-medium hover:bg-indigo-700 transition-all"
+                      >
+                        Payment Link ↗
+                      </a>
+                    )}
                     <button
                       onClick={() => {
-                        navigator.clipboard.writeText(reminderDraft.text);
+                        navigator.clipboard.writeText(
+                          reminderDraft.paymentUrl
+                            ? `${reminderDraft.text}\nPay here: ${reminderDraft.paymentUrl}`
+                            : reminderDraft.text
+                        );
                         setCopiedReminder(true);
                         setTimeout(() => setCopiedReminder(false), 2500);
                       }}
@@ -1075,6 +1126,7 @@ export default function VendorDashboard() {
                 <tbody className="divide-y divide-slate-200/60">
                   {catalog.map((item) => {
                     const isInStock = item.stock_qty > 0;
+                    const isBusy = updatingItemId === item.id;
                     return (
                       <tr
                         key={item.id}
@@ -1107,7 +1159,7 @@ export default function VendorDashboard() {
                           <div className="inline-flex items-center gap-1.5 bg-slate-100/90 rounded-full p-0.5 border border-slate-200/90">
                             <button
                               type="button"
-                              disabled={item.stock_qty <= 0}
+                              disabled={isBusy || item.stock_qty <= 0}
                               onClick={() => handleUpdateStock(item, -1)}
                               className="w-7 h-7 rounded-full flex items-center justify-center text-slate-600 hover:bg-white hover:text-[#13121E] disabled:opacity-40 transition-all cursor-pointer"
                               aria-label={`Decrease stock for ${item.name}`}
@@ -1116,8 +1168,9 @@ export default function VendorDashboard() {
                             </button>
                             <button
                               type="button"
+                              disabled={isBusy}
                               onClick={() => handleUpdateStock(item, 1)}
-                              className="w-7 h-7 rounded-full flex items-center justify-center text-slate-600 hover:bg-white hover:text-[#4F46E5] transition-all cursor-pointer"
+                              className="w-7 h-7 rounded-full flex items-center justify-center text-slate-600 hover:bg-white hover:text-[#4F46E5] disabled:opacity-40 transition-all cursor-pointer"
                               aria-label={`Increase stock for ${item.name}`}
                             >
                               <Plus className="w-3.5 h-3.5" />

@@ -1,22 +1,131 @@
 """
 Customer management, deterministic Bahi-Khata ledger, and polite udhaar reminder drafts.
 """
-from typing import Optional, List
+import asyncio
+import json
+from datetime import datetime
+from pathlib import Path
+from typing import Optional, List, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc
 from pydantic import BaseModel
 from openai import AsyncOpenAI
 
-from backend.db.session import get_db
+from backend.db.session import get_db, AsyncSessionLocal
 from backend.db.models import Customer, LedgerEntry, Order
 from backend.db.ledger import calculate_customer_balance, calculate_all_customer_balances, to_decimal
 from backend.config import settings
+from backend.integrations.telegram_bot import send_khata_payment_reminder
+from backend.agents.band_bus import post_to_band_room
 
 router = APIRouter(prefix="/api/customers", tags=["Customers"])
 
+_SCHEDULE_FILE = Path("reminder_schedule.json")
+
+
+def _load_reminder_schedule() -> Dict[str, Any]:
+    default = {"day_of_month": 1, "enabled": True, "last_sent_month": None}
+    try:
+        if _SCHEDULE_FILE.exists():
+            data = json.loads(_SCHEDULE_FILE.read_text(encoding="utf-8"))
+            day = int(data.get("day_of_month", 1))
+            return {
+                "day_of_month": max(1, min(28, day)),
+                "enabled": bool(data.get("enabled", True)),
+                "last_sent_month": data.get("last_sent_month"),
+            }
+    except Exception:
+        pass
+    return default
+
+
+def _save_reminder_schedule(sched: Dict[str, Any]) -> Dict[str, Any]:
+    clean = {
+        "day_of_month": max(1, min(28, int(sched.get("day_of_month", 1)))),
+        "enabled": bool(sched.get("enabled", True)),
+        "last_sent_month": sched.get("last_sent_month"),
+    }
+    try:
+        _SCHEDULE_FILE.write_text(json.dumps(clean, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+    return clean
+
+
 class ReminderDraftRequest(BaseModel):
-    preferred_language: Optional[str] = "hi" # hi, kn, en
+    preferred_language: Optional[str] = "en"
+
+
+class ReminderScheduleRequest(BaseModel):
+    day_of_month: int = 1
+    enabled: bool = True
+
+
+async def dispatch_all_due_reminders(session: AsyncSession, trigger: str = "manual") -> Dict[str, Any]:
+    """Sends live Telegram payment reminders + Razorpay UPI links to all customers with balance > 0."""
+    res = await session.execute(select(Customer).where(Customer.telegram_id != "walkin_guest"))
+    customers = res.scalars().all()
+    balances = await calculate_all_customer_balances(session)
+
+    sent: List[Dict[str, Any]] = []
+    skipped: List[Dict[str, Any]] = []
+    for c in customers:
+        bal = float(balances.get(c.id, to_decimal(0)))
+        if bal <= 0:
+            continue
+        outcome = await send_khata_payment_reminder(c, bal)
+        entry = {"customer_id": c.id, "customer_name": c.name, "balance": bal, **outcome}
+        if outcome.get("sent"):
+            sent.append(entry)
+        else:
+            skipped.append(entry)
+
+    if sent:
+        summary_names = ", ".join(f"{x['customer_name']} (₹{x['balance']:.0f})" for x in sent[:5])
+        asyncio.create_task(
+            post_to_band_room(
+                sender_role="merchant",
+                content=f"[KHATA REMINDERS — {trigger.upper()}] Sent payment links on Telegram to {len(sent)} customer(s): {summary_names}.",
+                mention_roles=["owner"],
+            )
+        )
+    return {"sent_count": len(sent), "skipped_count": len(skipped), "sent": sent, "skipped": skipped}
+
+
+async def run_monthly_reminder_scheduler() -> None:
+    """Background task: checks hourly if today matches the shop owner's monthly reminder day and sends due reminders."""
+    while True:
+        try:
+            sched = _load_reminder_schedule()
+            now = datetime.now()
+            ym = now.strftime("%Y-%m")
+            if sched.get("enabled") and now.day == int(sched.get("day_of_month", 1)) and sched.get("last_sent_month") != ym:
+                async with AsyncSessionLocal() as session:
+                    await dispatch_all_due_reminders(session, trigger=f"monthly-day-{now.day}")
+                sched["last_sent_month"] = ym
+                _save_reminder_schedule(sched)
+        except Exception as e:
+            print(f"Monthly reminder scheduler error: {e}", flush=True)
+        await asyncio.sleep(3600)
+
+
+@router.get("/reminder-schedule")
+async def get_reminder_schedule():
+    return _load_reminder_schedule()
+
+
+@router.post("/reminder-schedule")
+async def update_reminder_schedule(req: ReminderScheduleRequest):
+    cur = _load_reminder_schedule()
+    cur["day_of_month"] = max(1, min(28, int(req.day_of_month)))
+    cur["enabled"] = bool(req.enabled)
+    return _save_reminder_schedule(cur)
+
+
+@router.post("/send-due-reminders")
+async def send_due_reminders_now(session: AsyncSession = Depends(get_db)):
+    return await dispatch_all_due_reminders(session, trigger="manual")
 
 @router.get("")
 async def list_customers(session: AsyncSession = Depends(get_db)):
@@ -145,11 +254,24 @@ async def draft_udhaar_reminder(
         except Exception:
             continue
 
+    tg_result = await send_khata_payment_reminder(customer, float(balance), custom_note=draft_text)
+    if tg_result.get("sent"):
+        asyncio.create_task(
+            post_to_band_room(
+                sender_role="merchant",
+                content=f"[PAYMENT REMINDER] Sent Telegram UPI payment link (₹{float(balance):.0f}) to {customer.name}.",
+                mention_roles=["owner"],
+            )
+        )
+
     return {
         "customer_id": customer.id,
         "customer_name": customer.name,
         "outstanding_balance": float(balance),
         "language": lang,
         "draft_text": draft_text,
-        "vendor_approval_required": True
+        "telegram_sent": bool(tg_result.get("sent")),
+        "payment_url": tg_result.get("payment_url"),
+        "telegram_reason": tg_result.get("reason"),
+        "vendor_approval_required": False,
     }

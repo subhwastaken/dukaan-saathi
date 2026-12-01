@@ -23,16 +23,21 @@ async def lifespan(app: FastAPI):
     async with AsyncSessionLocal() as session:
         await seed_database(session)
 
-    # Launch live Telegram Bot polling if token is configured
+    # Launch live Telegram Bot polling + monthly auto-reminder scheduler
     polling_task = None
+    reminder_task = None
     if settings.TELEGRAM_BOT_TOKEN:
         from backend.integrations.telegram_bot import run_telegram_polling
+        from backend.api.routes_customers import run_monthly_reminder_scheduler
         polling_task = asyncio.create_task(run_telegram_polling())
+        reminder_task = asyncio.create_task(run_monthly_reminder_scheduler())
 
     yield
     # Shutdown
     if polling_task:
         polling_task.cancel()
+    if reminder_task:
+        reminder_task.cancel()
 
 app = FastAPI(
     title=settings.APP_NAME,

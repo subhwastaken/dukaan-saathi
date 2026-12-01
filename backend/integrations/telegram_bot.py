@@ -598,6 +598,68 @@ async def _handle_callback(client: httpx.AsyncClient, cb: Dict[str, Any]) -> Non
             return
 
 
+async def send_khata_payment_reminder(
+    customer: Customer,
+    balance: float,
+    custom_note: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Sends a live Telegram Khata payment reminder with a Razorpay Test Mode UPI link + Confirm/Partial buttons.
+    Returns {sent, payment_url, balance, reason}.
+    """
+    bal = round(float(balance), 2)
+    if bal <= 0:
+        return {"sent": False, "balance": 0.0, "payment_url": None, "reason": "No balance due"}
+
+    rzp = await create_live_razorpay_qr(
+        amount_inr=bal,
+        customer_name=customer.name,
+        customer_phone=customer.phone or "+919876543210",
+        description=f"Dukaan Saathi Monthly Khata Due ({customer.name})",
+    )
+    link_url = rzp.get("short_url") or "https://rzp.io/i/test"
+    tid = (customer.telegram_id or "").strip()
+    is_real_tg = tid.lstrip("-").isdigit()
+    if not is_real_tg:
+        return {
+            "sent": False,
+            "balance": bal,
+            "payment_url": link_url,
+            "reason": "Customer has not started @DukaanSaathi_Bot on Telegram yet",
+        }
+
+    st = _get_session(tid)
+    st["pending_khata_pay"] = {"amount": bal, "link_id": rzp.get("link_id")}
+    header = custom_note or (
+        f"Hello <b>{customer.name}</b>, this is a friendly reminder from <b>Dukaan Saathi</b> "
+        f"to clear your pending Khata balance."
+    )
+    msg_text = (
+        f"🔔 <b>Khata Payment Reminder — ₹{bal:.0f}</b>\n\n"
+        f"{header}\n\n"
+        f"💳 <b>Amount Due:</b> ₹{bal:.0f}\n"
+        f"🔗 <a href='{link_url}'>Click here to pay ₹{bal:.0f} via UPI / Razorpay</a>\n\n"
+        f"Once paid, tap <b>Payment Done</b> below (or pay a partial amount):"
+    )
+    res = await send_telegram_message(
+        tid,
+        msg_text,
+        {
+            "inline_keyboard": [
+                [{"text": f"✅ Payment Done — ₹{bal:.0f} (Confirm)", "callback_data": "tg_confirm_khata_upi"}],
+                [{"text": "✏️ Pay Partial Amount", "callback_data": "tg_khata_upi_custom"}],
+                [{"text": "💵 Will Pay Cash at Store", "callback_data": "tg_khata_cash"}],
+            ]
+        },
+    )
+    return {
+        "sent": bool(res.get("ok")),
+        "balance": bal,
+        "payment_url": link_url,
+        "reason": None if res.get("ok") else str(res.get("error") or "Telegram send failed"),
+    }
+
+
 async def _send_khata_upi_link(chat_id: str, cust: Customer, amount: float, st: Dict[str, Any]) -> None:
     rzp = await create_live_razorpay_qr(
         amount_inr=amount,
