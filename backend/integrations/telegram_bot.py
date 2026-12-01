@@ -1,10 +1,10 @@
 """
 Telegram Bot for Dukaan Saathi (@DukaanSaathi_Bot).
-Interactive menu-driven Kirana ordering & Khata repayment bot:
+Interactive menu-driven Kirana ordering & Khata repayment bot (universal English UI; understands English, Hindi & Hinglish orders):
 1. New-user onboarding (Name + 10-digit Phone -> links existing Neon Khata or creates new one).
 2. Persistent 2-option Menu: [Order Items] and [Pay Khata].
 3. Order Items: send a full item list in one message OR multiple text/voice messages -> Finalize ->
-   "Your order is ready to collect! How would you like to pay?" -> [Cash] [UPI] [Khata].
+   "Your order is ready! You can collect it from the store. How would you like to pay?" -> [Cash] [UPI] [Khata].
 4. Pay Khata: check live balance and pay full/partial dues via Razorpay Test Mode UPI or Cash.
 """
 import asyncio
@@ -55,8 +55,8 @@ def _main_menu_keyboard() -> Dict[str, Any]:
     return {
         "inline_keyboard": [
             [
-                {"text": "🛒 Order Items (सामान मंगाएं)", "callback_data": "menu_order"},
-                {"text": "💳 Pay Khata (खाता चुकाएं)", "callback_data": "menu_khata"},
+                {"text": "🛒 Order Items", "callback_data": "menu_order"},
+                {"text": "💳 Pay Khata", "callback_data": "menu_khata"},
             ]
         ]
     }
@@ -65,10 +65,10 @@ def _main_menu_keyboard() -> Dict[str, Any]:
 def _cart_keyboard() -> Dict[str, Any]:
     return {
         "inline_keyboard": [
-            [{"text": "✅ ऑर्डर तैयार करें (Ready & Pay)", "callback_data": "tg_finalize"}],
+            [{"text": "✅ Ready & Choose Payment", "callback_data": "tg_finalize"}],
             [
-                {"text": "🗑️ कार्ट खाली करें", "callback_data": "tg_clear_cart"},
-                {"text": "🏠 मेनू", "callback_data": "menu_home"},
+                {"text": "🗑️ Clear Cart", "callback_data": "tg_clear_cart"},
+                {"text": "🏠 Menu", "callback_data": "menu_home"},
             ],
         ]
     }
@@ -78,11 +78,11 @@ def _payment_keyboard() -> Dict[str, Any]:
     return {
         "inline_keyboard": [
             [
-                {"text": "💵 Cash (नकद)", "callback_data": "tg_pay_cash"},
+                {"text": "💵 Cash", "callback_data": "tg_pay_cash"},
                 {"text": "📱 UPI (Razorpay)", "callback_data": "tg_pay_upi"},
-                {"text": "📒 Khata (खाता)", "callback_data": "tg_pay_khata"},
+                {"text": "📒 Khata", "callback_data": "tg_pay_khata"},
             ],
-            [{"text": "➕ और सामान जोड़ें", "callback_data": "menu_order"}],
+            [{"text": "➕ Add More Items", "callback_data": "menu_order"}],
         ]
     }
 
@@ -145,7 +145,7 @@ async def send_telegram_voice(
 
 
 def transcribe_audio_bytes(audio_bytes: bytes) -> str:
-    """Converts Telegram voice note (OGG/OPUS) to WAV and transcribes in Hindi/English."""
+    """Converts Telegram voice note (OGG/OPUS) to WAV and transcribes in English/Hindi."""
     try:
         seg = AudioSegment.from_file(io.BytesIO(audio_bytes))
         wav_fp = io.BytesIO()
@@ -155,15 +155,15 @@ def transcribe_audio_bytes(audio_bytes: bytes) -> str:
         with sr.AudioFile(wav_fp) as source:
             audio_data = r.record(source)
         try:
-            return r.recognize_google(audio_data, language="hi-IN")
-        except sr.UnknownValueError:
             return r.recognize_google(audio_data, language="en-IN")
+        except sr.UnknownValueError:
+            return r.recognize_google(audio_data, language="hi-IN")
     except Exception as e:
         print(f"Transcription error: {e}")
         return ""
 
 
-def generate_soundbox_voice(text: str, lang: str = "hi") -> bytes:
+def generate_soundbox_voice(text: str, lang: str = "en") -> bytes:
     """Generates an OGG Opus audio file for Telegram voice note."""
     try:
         tts = gTTS(text=text, lang=lang)
@@ -190,19 +190,19 @@ async def send_vendor_approval_card(
 ) -> Dict[str, Any]:
     """Sends 1-tap approval card to shopkeeper."""
     text = (
-        f"🛒 <b>नया ऑर्डर #{order_id} (Dukaan Saathi)</b>\n"
-        f"👤 <b>ग्राहक:</b> {customer_name}\n\n"
-        f"📦 <b>सामान:</b>\n{items_summary}\n\n"
-        f"💰 <b>कुल राशि:</b> ₹{total_amount:.2f}\n"
-        f"📝 <b>उधार (Udhaar):</b> ₹{udhaar_amount:.2f}\n"
-        f"⚡ <b>अग्रिम (UPI):</b> ₹{upfront_amount:.2f}\n\n"
-        f"<i>कृपया पुष्टि करें:</i>"
+        f"🛒 <b>New Order #{order_id} (Dukaan Saathi)</b>\n"
+        f"👤 <b>Customer:</b> {customer_name}\n\n"
+        f"📦 <b>Items:</b>\n{items_summary}\n\n"
+        f"💰 <b>Total:</b> ₹{total_amount:.2f}\n"
+        f"📒 <b>Khata:</b> ₹{udhaar_amount:.2f}\n"
+        f"⚡ <b>Upfront (UPI):</b> ₹{upfront_amount:.2f}\n\n"
+        f"<i>Please confirm:</i>"
     )
     keyboard = {
         "inline_keyboard": [
             [
-                {"text": "✅ Approve (स्वीकारें)", "callback_data": f"approve_{order_id}"},
-                {"text": "❌ Reject (अस्वीकारें)", "callback_data": f"reject_{order_id}"},
+                {"text": "✅ Approve", "callback_data": f"approve_{order_id}"},
+                {"text": "❌ Reject", "callback_data": f"reject_{order_id}"},
             ]
         ]
     }
@@ -211,26 +211,26 @@ async def send_vendor_approval_card(
 
 def _format_cart_lines(cart: List[Dict[str, Any]]) -> str:
     if not cart:
-        return "<i>कार्ट खाली है।</i>"
+        return "<i>Your cart is empty.</i>"
     lines = [
         f"• <b>{i['name']}</b> — {float(i['qty']):g} {i['unit']} (₹{float(i['price']) * float(i['qty']):.0f})"
         for i in cart
     ]
     total = sum(float(i["price"]) * float(i["qty"]) for i in cart)
-    return "\n".join(lines) + f"\n\n💰 <b>कुल राशि: ₹{total:.0f}</b>"
+    return "\n".join(lines) + f"\n\n💰 <b>Total: ₹{total:.0f}</b>"
 
 
 async def _parse_items_to_cart(session, text: str, cart: List[Dict[str, Any]]) -> List[str]:
-    """Extracts items from Hindi/English text or voice transcript using CustomerVoiceAgent + live Neon catalog."""
+    """Extracts items from English/Hindi/Hinglish text or voice transcript using CustomerVoiceAgent + live Neon catalog."""
     from backend.agents.customer_agent import CustomerVoiceAgent
 
     agent = CustomerVoiceAgent()
-    extracted = await agent.extract_order_intent(text, "hi")
+    extracted = await agent.extract_order_intent(text, "en")
     raw_items = extracted.get("items") or []
 
     # Fallback: split comma/newline list if LLM returned empty
     if not raw_items:
-        for chunk in re.split(r"[\n,]+|\s+और\s+|\s+and\s+", text):
+        for chunk in re.split(r"[\n,]+|\s+and\s+|\s+और\s+", text):
             c = chunk.strip()
             if c:
                 raw_items.append({"raw_text": c, "qty": 1.0, "unit": "unit"})
@@ -255,12 +255,12 @@ async def _parse_items_to_cart(session, text: str, cart: List[Dict[str, Any]]) -
     for m in matched:
         name = m.get("catalog_name")
         if not name or name not in in_stock_map:
-            notes.append(f"⚠️ '{m.get('raw_text', '')}' दुकान की लिस्ट में नहीं मिला।")
+            notes.append(f"⚠️ Could not find '{m.get('raw_text', '')}' in store inventory.")
             continue
         cat_obj = in_stock_map[name]
         req_qty = max(0.1, float(m.get("qty") or 1.0))
         if float(cat_obj.stock_qty) <= 0:
-            notes.append(f"❌ <b>{cat_obj.name}</b> अभी स्टॉक में खत्म है।")
+            notes.append(f"❌ <b>{cat_obj.name}</b> is currently out of stock.")
             continue
         existing = next((x for x in cart if x["name"] == cat_obj.name), None)
         if existing:
@@ -272,7 +272,7 @@ async def _parse_items_to_cart(session, text: str, cart: List[Dict[str, Any]]) -
                 "unit": cat_obj.unit,
                 "price": float(cat_obj.unit_price),
             })
-        notes.append(f"✅ जोड़ा गया: {req_qty:g} {cat_obj.unit} <b>{cat_obj.name}</b>")
+        notes.append(f"✅ Added {req_qty:g} {cat_obj.unit} <b>{cat_obj.name}</b>")
     return notes
 
 
@@ -285,9 +285,9 @@ async def _find_customer_by_chat(session, chat_id: str) -> Optional[Customer]:
 async def _send_main_menu(chat_id: str, cust: Customer, session) -> None:
     bal = float(await calculate_customer_balance(session, cust.id))
     text = (
-        f"🪔 <b>नमस्ते {cust.name} जी! दुकान साथी में स्वागत है।</b>\n"
-        f"📒 <b>खाता बकाया:</b> ₹{bal:.0f} / ₹{float(cust.credit_limit):.0f}\n\n"
-        f"कृपया नीचे से चुनें:"
+        f"🏪 <b>Welcome back, {cust.name}! (Dukaan Saathi)</b>\n"
+        f"📒 <b>Khata Balance:</b> ₹{bal:.0f} / ₹{float(cust.credit_limit):.0f}\n\n"
+        f"What would you like to do today?"
     )
     await send_telegram_message(chat_id, text, _main_menu_keyboard())
 
@@ -303,7 +303,7 @@ async def _handle_callback(client: httpx.AsyncClient, cb: Dict[str, Any]) -> Non
         cust = await _find_customer_by_chat(session, chat_id)
         if not cust:
             st["mode"] = "ask_name"
-            await send_telegram_message(chat_id, "👋 नमस्ते! शुरू करने से पहले कृपया अपना <b>नाम</b> बताइए:")
+            await send_telegram_message(chat_id, "👋 Welcome to <b>Dukaan Saathi</b>! Before we start, please enter your <b>full name</b>:")
             return
 
         if data == "menu_home":
@@ -316,9 +316,9 @@ async def _handle_callback(client: httpx.AsyncClient, cb: Dict[str, Any]) -> Non
             cart_preview = f"\n\n{_format_cart_lines(st['cart'])}" if st["cart"] else ""
             await send_telegram_message(
                 chat_id,
-                "🛒 <b>सामान ऑर्डर करें:</b>\n"
-                "आप अपना पूरा सामान <b>एक ही लिस्ट में लिखकर</b> भेज सकते हैं या 🎙️ <b>वॉइस मैसेज</b> रिकॉर्ड करके भेजें।\n"
-                "<i>उदाहरण: '1 किलो आटा, आधा लीटर दूध, 1 लीटर सरसों का तेल'</i>"
+                "🛒 <b>Order Kirana Items:</b>\n"
+                "Send all your items in <b>one text list</b>, message by message, or record a 🎙️ <b>voice note</b>.\n"
+                "<i>Example: '1 kg atta, 0.5 litre milk, 1 litre fortune mustard oil'</i>"
                 + cart_preview,
                 _cart_keyboard() if st["cart"] else None,
             )
@@ -327,26 +327,26 @@ async def _handle_callback(client: httpx.AsyncClient, cb: Dict[str, Any]) -> Non
         if data == "tg_clear_cart":
             st["cart"] = []
             st["mode"] = "ordering"
-            await send_telegram_message(chat_id, "🗑️ कार्ट खाली कर दिया गया है। अब नया सामान लिखकर या बोलकर भेजें।")
+            await send_telegram_message(chat_id, "🗑️ Cart cleared! Send your new item list or voice note whenever ready.")
             return
 
         if data == "tg_finalize":
             if not st["cart"]:
-                await send_telegram_message(chat_id, "⚠️ आपका कार्ट अभी खाली है। पहले सामान लिखकर या बोलकर भेजें।")
+                await send_telegram_message(chat_id, "⚠️ Your cart is empty. Send items first to place an order.")
                 return
             st["mode"] = "idle"
             await send_telegram_message(
                 chat_id,
-                f"✅ <b>आपका ऑर्डर तैयार है! आप दुकान से आकर सामान कलेक्ट कर सकते हैं।</b>\n\n"
+                f"✅ <b>Your order is ready! You can collect it from the store.</b>\n\n"
                 f"{_format_cart_lines(st['cart'])}\n\n"
-                f"💳 <b>आप पेमेंट कैसे करना चाहेंगे?</b>",
+                f"💳 <b>How would you like to pay?</b>",
                 _payment_keyboard(),
             )
             return
 
         if data == "tg_pay_cash":
             if not st["cart"]:
-                await send_telegram_message(chat_id, "⚠️ कार्ट खाली है।", _main_menu_keyboard())
+                await send_telegram_message(chat_id, "⚠️ Your cart is empty.", _main_menu_keyboard())
                 return
             ok, info = await settle_voice_order(
                 session=session,
@@ -354,24 +354,24 @@ async def _handle_callback(client: httpx.AsyncClient, cb: Dict[str, Any]) -> Non
                 cart_items=st["cart"],
                 payment_method="cash",
                 raw_transcript="",
-                language="hi",
+                language="en",
             )
             if not ok:
-                await send_telegram_message(chat_id, f"❌ ऑर्डर सेव नहीं हो पाया: {info.get('error', 'error')}")
+                await send_telegram_message(chat_id, f"❌ Could not place order: {info.get('error', 'error')}")
                 return
             st["cart"] = []
             await event_manager.broadcast("order_created", {"order_id": info["order_id"], "status": "paid"})
             await send_telegram_message(
                 chat_id,
-                f"💵 <b>ठीक है भैया, दुकान पे आके सामान कलेक्ट करने के टाइम ₹{info['total']:.0f} कैश दे दीजिएगा!</b> 🙏\n"
-                f"🧾 ऑर्डर #{info['order_id']} कन्फर्म हो गया है।",
+                f"💵 <b>Okay bhaiya, please pay ₹{info['total']:.0f} cash at the counter when you come to collect your items!</b> 🙏\n"
+                f"🧾 Order #{info['order_id']} is confirmed.",
                 _main_menu_keyboard(),
             )
             return
 
         if data == "tg_pay_khata":
             if not st["cart"]:
-                await send_telegram_message(chat_id, "⚠️ कार्ट खाली है।", _main_menu_keyboard())
+                await send_telegram_message(chat_id, "⚠️ Your cart is empty.", _main_menu_keyboard())
                 return
             ok, info = await settle_voice_order(
                 session=session,
@@ -379,13 +379,13 @@ async def _handle_callback(client: httpx.AsyncClient, cb: Dict[str, Any]) -> Non
                 cart_items=st["cart"],
                 payment_method="udhaar",
                 raw_transcript="",
-                language="hi",
+                language="en",
             )
             if not ok:
                 avail = info.get("available_credit", 0)
                 await send_telegram_message(
                     chat_id,
-                    f"⚠️ भैया खाते की लिमिट पार हो रही है (सिर्फ ₹{avail:.0f} बाकी है)। कृपया <b>UPI</b> या <b>Cash</b> चुनें।",
+                    f"⚠️ Khata credit limit exceeded (only ₹{avail:.0f} available). Please choose <b>UPI</b> or <b>Cash</b>.",
                     _payment_keyboard(),
                 )
                 return
@@ -393,16 +393,16 @@ async def _handle_callback(client: httpx.AsyncClient, cb: Dict[str, Any]) -> Non
             await event_manager.broadcast("order_created", {"order_id": info["order_id"], "status": "on_credit"})
             await send_telegram_message(
                 chat_id,
-                f"📒 <b>₹{info['total']:.0f} आपके खाते में लिख दिया गया है!</b>\n"
-                f"🧾 ऑर्डर #{info['order_id']} | नया खाता बकाया: <b>₹{info['new_balance']:.0f}</b>\n"
-                f"दुकान पे आके सामान ले लीजिएगा! 🙏",
+                f"📒 <b>₹{info['total']:.0f} has been added to your Khata!</b>\n"
+                f"🧾 Order #{info['order_id']} | New Khata Balance: <b>₹{info['new_balance']:.0f}</b>\n"
+                f"Your order is ready — drop by the store to collect it! 🙏",
                 _main_menu_keyboard(),
             )
             return
 
         if data == "tg_pay_upi":
             if not st["cart"]:
-                await send_telegram_message(chat_id, "⚠️ कार्ट खाली है।", _main_menu_keyboard())
+                await send_telegram_message(chat_id, "⚠️ Your cart is empty.", _main_menu_keyboard())
                 return
             total = sum(float(i["price"]) * float(i["qty"]) for i in st["cart"])
             rzp = await create_live_razorpay_qr(
@@ -415,13 +415,13 @@ async def _handle_callback(client: httpx.AsyncClient, cb: Dict[str, Any]) -> Non
             link_url = rzp.get("short_url") or "https://rzp.io/i/test"
             await send_telegram_message(
                 chat_id,
-                f"📱 <b>UPI / Razorpay पेमेंट (₹{total:.0f})</b>\n\n"
-                f"🔗 <a href='{link_url}'>यहाँ क्लिक करके ₹{total:.0f} पे करें (Razorpay Test Mode)</a>\n\n"
-                f"पेमेंट करने के बाद नीचे कन्फर्म बटन दबाएं:",
+                f"📱 <b>UPI / Razorpay Payment (₹{total:.0f})</b>\n\n"
+                f"🔗 <a href='{link_url}'>Click here to pay ₹{total:.0f} (Razorpay Test Mode)</a>\n\n"
+                f"Once paid, tap the confirm button below:",
                 {
                     "inline_keyboard": [
-                        [{"text": "✅ पेमेंट हो गया (Confirm UPI)", "callback_data": "tg_confirm_upi"}],
-                        [{"text": "💵 कैश में बदलें", "callback_data": "tg_pay_cash"}],
+                        [{"text": "✅ Payment Done (Confirm UPI)", "callback_data": "tg_confirm_upi"}],
+                        [{"text": "💵 Switch to Cash", "callback_data": "tg_pay_cash"}],
                     ]
                 },
             )
@@ -429,7 +429,7 @@ async def _handle_callback(client: httpx.AsyncClient, cb: Dict[str, Any]) -> Non
 
         if data == "tg_confirm_upi":
             if not st["cart"]:
-                await send_telegram_message(chat_id, "✅ आपका ऑर्डर पहले ही कन्फर्म हो चुका है।", _main_menu_keyboard())
+                await send_telegram_message(chat_id, "✅ Your order is already confirmed.", _main_menu_keyboard())
                 return
             ref = (st.get("pending_upi_link") or {}).get("link_id")
             ok, info = await settle_voice_order(
@@ -438,7 +438,7 @@ async def _handle_callback(client: httpx.AsyncClient, cb: Dict[str, Any]) -> Non
                 cart_items=st["cart"],
                 payment_method="razorpay_upi",
                 raw_transcript="",
-                language="hi",
+                language="en",
                 reference_id=ref,
             )
             st["cart"] = []
@@ -447,8 +447,8 @@ async def _handle_callback(client: httpx.AsyncClient, cb: Dict[str, Any]) -> Non
                 await event_manager.broadcast("order_created", {"order_id": info["order_id"], "status": "paid"})
                 await send_telegram_message(
                     chat_id,
-                    f"✅ <b>₹{info['total']:.0f} UPI पेमेंट मिल गया!</b>\n"
-                    f"🧾 ऑर्डर #{info['order_id']} कन्फर्म है — दुकान पे आके सामान ले लीजिएगा! 🙏",
+                    f"✅ <b>₹{info['total']:.0f} UPI payment received!</b>\n"
+                    f"🧾 Order #{info['order_id']} is confirmed — drop by the store to collect your items! 🙏",
                     _main_menu_keyboard(),
                 )
             return
@@ -459,19 +459,19 @@ async def _handle_callback(client: httpx.AsyncClient, cb: Dict[str, Any]) -> Non
             if bal <= 0:
                 await send_telegram_message(
                     chat_id,
-                    f"🎉 <b>{cust.name} जी, आपका खाता बिल्कुल साफ है (₹0 बकाया)!</b>",
+                    f"🎉 <b>{cust.name}, your Khata is completely clear (₹0 due)!</b>",
                     _main_menu_keyboard(),
                 )
                 return
             await send_telegram_message(
                 chat_id,
-                f"📒 <b>आपका वर्तमान खाता बकाया: ₹{bal:.0f}</b>\n\nआप कितना और कैसे चुकाना चाहेंगे?",
+                f"📒 <b>Current Khata Balance: ₹{bal:.0f}</b>\n\nHow much and how would you like to pay?",
                 {
                     "inline_keyboard": [
-                        [{"text": f"⚡ पूरा ₹{bal:.0f} UPI से चुकाएं", "callback_data": "tg_khata_upi_full"}],
-                        [{"text": "✏️ कम रकम (Partial) चुकाएं", "callback_data": "tg_khata_upi_custom"}],
-                        [{"text": "💵 दुकान पर कैश दूंगा", "callback_data": "tg_khata_cash"}],
-                        [{"text": "🏠 मेनू", "callback_data": "menu_home"}],
+                        [{"text": f"⚡ Pay Full ₹{bal:.0f} via UPI", "callback_data": "tg_khata_upi_full"}],
+                        [{"text": "✏️ Pay Custom Partial Amount", "callback_data": "tg_khata_upi_custom"}],
+                        [{"text": "💵 Pay Cash at Store Counter", "callback_data": "tg_khata_cash"}],
+                        [{"text": "🏠 Menu", "callback_data": "menu_home"}],
                     ]
                 },
             )
@@ -481,20 +481,20 @@ async def _handle_callback(client: httpx.AsyncClient, cb: Dict[str, Any]) -> Non
             bal = float(await calculate_customer_balance(session, cust.id))
             await send_telegram_message(
                 chat_id,
-                f"💵 ठीक है भैया, दुकान पे आके काउंटर पर ₹{bal:.0f} कैश जमा करा दीजिएगा! 🙏",
+                f"💵 Okay bhaiya, please pay ₹{bal:.0f} cash at the store counter whenever you visit! 🙏",
                 _main_menu_keyboard(),
             )
             return
 
         if data == "tg_khata_upi_custom":
             st["mode"] = "ask_khata_amount"
-            await send_telegram_message(chat_id, "✏️ कृपया रकम लिखकर भेजें जितनी आप अभी चुकाना चाहते हैं (जैसे: <code>200</code>):")
+            await send_telegram_message(chat_id, "✏️ Please type the amount you'd like to pay now (e.g. <code>200</code>):")
             return
 
         if data == "tg_khata_upi_full":
             bal = float(await calculate_customer_balance(session, cust.id))
             if bal <= 0:
-                await send_telegram_message(chat_id, "🎉 आपका खाता पहले से ₹0 है!", _main_menu_keyboard())
+                await send_telegram_message(chat_id, "🎉 Your Khata is already ₹0!", _main_menu_keyboard())
                 return
             await _send_khata_upi_link(chat_id, cust, bal, st)
             return
@@ -502,7 +502,7 @@ async def _handle_callback(client: httpx.AsyncClient, cb: Dict[str, Any]) -> Non
         if data == "tg_confirm_khata_upi":
             pending = st.get("pending_khata_pay")
             if not pending:
-                await send_telegram_message(chat_id, "✅ पेमेंट पहले ही दर्ज हो चुका है।", _main_menu_keyboard())
+                await send_telegram_message(chat_id, "✅ Payment already recorded.", _main_menu_keyboard())
                 return
             pay_amt = float(pending["amount"])
             ref = pending.get("link_id")
@@ -528,8 +528,8 @@ async def _handle_callback(client: httpx.AsyncClient, cb: Dict[str, Any]) -> Non
             await event_manager.broadcast("ledger_updated", {"customer_id": cust.id, "new_balance": new_bal})
             await send_telegram_message(
                 chat_id,
-                f"✅ <b>धन्यवाद {cust.name} जी! ₹{pay_amt:.0f} खाते में जमा हो गए।</b>\n"
-                f"📒 नया बकाया: <b>₹{new_bal:.0f}</b> 🙏",
+                f"✅ <b>Thank you, {cust.name}! ₹{pay_amt:.0f} credited to your Khata.</b>\n"
+                f"📒 Remaining Balance: <b>₹{new_bal:.0f}</b> 🙏",
                 _main_menu_keyboard(),
             )
             return
@@ -546,13 +546,13 @@ async def _send_khata_upi_link(chat_id: str, cust: Customer, amount: float, st: 
     link_url = rzp.get("short_url") or "https://rzp.io/i/test"
     await send_telegram_message(
         chat_id,
-        f"💳 <b>खाता पेमेंट — ₹{amount:.0f} (Razorpay Test Mode)</b>\n\n"
-        f"🔗 <a href='{link_url}'>यहाँ क्लिक करके ₹{amount:.0f} पे करें</a>\n\n"
-        f"पेमेंट करने के बाद नीचे कन्फर्म दबाएं:",
+        f"💳 <b>Khata Repayment — ₹{amount:.0f} (Razorpay Test Mode)</b>\n\n"
+        f"🔗 <a href='{link_url}'>Click here to pay ₹{amount:.0f}</a>\n\n"
+        f"Once paid, tap Confirm below:",
         {
             "inline_keyboard": [
-                [{"text": "✅ पेमेंट हो गया (Confirm)", "callback_data": "tg_confirm_khata_upi"}],
-                [{"text": "🏠 मेनू", "callback_data": "menu_home"}],
+                [{"text": "✅ Payment Done (Confirm)", "callback_data": "tg_confirm_khata_upi"}],
+                [{"text": "🏠 Menu", "callback_data": "menu_home"}],
             ]
         },
     )
@@ -606,8 +606,8 @@ async def run_telegram_polling():
                                 st["mode"] = "ask_name"
                                 await send_telegram_message(
                                     chat_id,
-                                    "🪔 <b>दुकान साथी (Dukaan Saathi) में आपका स्वागत है!</b>\n\n"
-                                    "पहली बार जुड़ने के लिए कृपया अपना <b>नाम</b> लिखकर भेजें:",
+                                    "🏪 <b>Welcome to Dukaan Saathi!</b>\n\n"
+                                    "To get started, please type your <b>full name</b>:",
                                 )
                             continue
 
@@ -617,18 +617,18 @@ async def run_telegram_polling():
                                 st["mode"] = "ask_name"
                                 await send_telegram_message(
                                     chat_id,
-                                    "🪔 <b>दुकान साथी में स्वागत है!</b> पहले कृपया अपना <b>नाम</b> बताइए:",
+                                    "🏪 <b>Welcome to Dukaan Saathi!</b> Please enter your <b>full name</b> first:",
                                 )
                                 continue
                             clean_name = " ".join(text_input.split())
                             if len(clean_name) < 2 or clean_name.isdigit():
-                                await send_telegram_message(chat_id, "⚠️ कृपया सही नाम लिखकर भेजें:")
+                                await send_telegram_message(chat_id, "⚠️ Please enter a valid name:")
                                 continue
                             st["pending_name"] = clean_name.title()
                             st["mode"] = "ask_phone"
                             await send_telegram_message(
                                 chat_id,
-                                f"शुक्रिया <b>{st['pending_name']}</b> जी! अब अपना <b>10 अंकों का फोन नंबर</b> लिखकर भेजें (या नीचे बटन से शेयर करें):",
+                                f"Thanks <b>{st['pending_name']}</b>! Now please send your <b>10-digit phone number</b> (or tap the button below):",
                                 {
                                     "keyboard": [[{"text": "📱 Share Phone Number", "request_contact": True}]],
                                     "resize_keyboard": True,
@@ -642,7 +642,7 @@ async def run_telegram_polling():
                             raw_phone = (contact.get("phone_number") if contact else text_input) or ""
                             digits = "".join(ch for ch in raw_phone if ch.isdigit())
                             if len(digits) < 10:
-                                await send_telegram_message(chat_id, "⚠️ कृपया सही 10 अंकों का फोन नंबर भेजें (जैसे: <code>9876541234</code>):")
+                                await send_telegram_message(chat_id, "⚠️ Please enter a valid 10-digit phone number (e.g. <code>9876541234</code>):")
                                 continue
                             last10 = digits[-10:]
                             norm_phone = f"+91{last10}"
@@ -665,7 +665,7 @@ async def run_telegram_polling():
                                     telegram_id=chat_id,
                                     name=st["pending_name"] or "Customer",
                                     phone=norm_phone,
-                                    preferred_language="hi",
+                                    preferred_language="en",
                                     credit_limit=Decimal("2000.00"),
                                 )
                                 session.add(cust)
@@ -674,7 +674,7 @@ async def run_telegram_polling():
                             st["mode"] = "idle"
                             await send_telegram_message(
                                 chat_id,
-                                f"✅ <b>{cust.name} जी, आपका अकाउंट जुड़ गया है!</b>",
+                                f"✅ <b>Account linked for {cust.name}!</b>",
                                 {"remove_keyboard": True},
                             )
                             await _send_main_menu(chat_id, cust, session)
@@ -685,13 +685,13 @@ async def run_telegram_polling():
                             nums = re.findall(r"\d+(?:\.\d+)?", text_input)
                             bal = float(await calculate_customer_balance(session, cust.id))
                             if not nums:
-                                await send_telegram_message(chat_id, "⚠️ कृपया सही रकम नंबर में लिखें (जैसे: <code>200</code>):")
+                                await send_telegram_message(chat_id, "⚠️ Please enter a valid number (e.g. <code>200</code>):")
                                 continue
                             amt = float(nums[0])
                             if amt <= 0 or amt > bal:
                                 await send_telegram_message(
                                     chat_id,
-                                    f"⚠️ कृपया ₹1 से ₹{bal:.0f} के बीच की रकम लिखें:",
+                                    f"⚠️ Please enter an amount between ₹1 and ₹{bal:.0f}:",
                                 )
                                 continue
                             st["mode"] = "idle"
@@ -714,7 +714,7 @@ async def run_telegram_polling():
                             if not transcript:
                                 await send_telegram_message(
                                     chat_id,
-                                    "⚠️ आवाज़ साफ नहीं सुनाई दी। कृपया दोबारा बोलें या लिखकर भेजें।",
+                                    "⚠️ Couldn't hear that clearly. Please try recording again or type your items.",
                                 )
                                 continue
                             await send_telegram_message(chat_id, f"🎙️ <i>\"{transcript}\"</i>")
@@ -728,8 +728,8 @@ async def run_telegram_polling():
                         summary = "\n".join(notes)
                         await send_telegram_message(
                             chat_id,
-                            f"{summary}\n\n📦 <b>आपका कार्ट:</b>\n{_format_cart_lines(st['cart'])}\n\n"
-                            f"और सामान जोड़ना हो तो लिखें या बोलें, वरना नीचे <b>ऑर्डर तैयार करें</b> दबाएं:",
+                            f"{summary}\n\n📦 <b>Your Cart:</b>\n{_format_cart_lines(st['cart'])}\n\n"
+                            f"Send more items or tap <b>Ready & Choose Payment</b> below:",
                             _cart_keyboard(),
                         )
 
