@@ -15,7 +15,6 @@ from typing import Dict, Any, List, Optional
 import httpx
 import speech_recognition as sr
 from pydub import AudioSegment
-from gtts import gTTS
 from sqlalchemy import select
 
 from backend.config import settings
@@ -120,28 +119,22 @@ async def _answer_callback(client: httpx.AsyncClient, callback_id: str) -> None:
         pass
 
 
-async def send_telegram_voice(
-    chat_id: str,
-    voice_bytes: bytes,
-    caption: Optional[str] = None,
-) -> Dict[str, Any]:
-    """Sends a voice audio note (.ogg) directly to a Telegram chat."""
-    if not settings.TELEGRAM_BOT_TOKEN or not voice_bytes:
-        return {"ok": True, "mock": True}
-
-    url = f"{TELEGRAM_API_BASE}/sendVoice"
-    files = {"voice": ("soundbox.ogg", voice_bytes, "audio/ogg")}
-    data: Dict[str, Any] = {"chat_id": chat_id}
-    if caption:
-        data["caption"] = caption
-        data["parse_mode"] = "HTML"
-
+async def _react_to_message(client: httpx.AsyncClient, chat_id: str, message_id: int, emoji: str) -> None:
+    """Adds a native Telegram emoji reaction (👀, ❤️, 👍, 🤝, 🎉) to the user's message."""
+    if not settings.TELEGRAM_BOT_TOKEN or not message_id:
+        return
     try:
-        async with httpx.AsyncClient() as client:
-            resp = await client.post(url, data=data, files=files, timeout=15.0)
-            return resp.json()
-    except Exception as e:
-        return {"ok": False, "error": str(e)}
+        await client.post(
+            f"{TELEGRAM_API_BASE}/setMessageReaction",
+            json={
+                "chat_id": chat_id,
+                "message_id": message_id,
+                "reaction": [{"type": "emoji", "emoji": emoji}],
+            },
+            timeout=5.0,
+        )
+    except Exception:
+        pass
 
 
 def transcribe_audio_bytes(audio_bytes: bytes) -> str:
@@ -161,22 +154,6 @@ def transcribe_audio_bytes(audio_bytes: bytes) -> str:
     except Exception as e:
         print(f"Transcription error: {e}")
         return ""
-
-
-def generate_soundbox_voice(text: str, lang: str = "en") -> bytes:
-    """Generates an OGG Opus audio file for Telegram voice note."""
-    try:
-        tts = gTTS(text=text, lang=lang)
-        mp3_fp = io.BytesIO()
-        tts.write_to_fp(mp3_fp)
-        mp3_fp.seek(0)
-        seg = AudioSegment.from_file(mp3_fp, format="mp3")
-        ogg_fp = io.BytesIO()
-        seg.export(ogg_fp, format="ogg", codec="libopus")
-        return ogg_fp.getvalue()
-    except Exception as e:
-        print(f"TTS generation error: {e}")
-        return b""
 
 
 async def send_vendor_approval_card(
@@ -589,6 +566,7 @@ async def run_telegram_polling():
                         continue
 
                     chat_id = str(msg["chat"]["id"])
+                    msg_id = int(msg.get("message_id", 0))
                     text_input = (msg.get("text") or "").strip()
                     contact = msg.get("contact")
                     voice = msg.get("voice") or msg.get("audio")
@@ -698,9 +676,26 @@ async def run_telegram_polling():
                             await _send_khata_upi_link(chat_id, cust, amt, st)
                             continue
 
+                        # Friendly conversational messages (thanks / greetings) -> emoji reaction + warm reply
+                        lower_txt = re.sub(r"[^\w\s]", "", text_input.lower()).strip()
+                        if cust and lower_txt and not voice:
+                            if any(w in lower_txt for w in ("thank", "thanks", "thx", "shukriya", "dhanyavaad", "dhanyawad", "ty")):
+                                await _react_to_message(client, chat_id, msg_id, "❤️")
+                                await send_telegram_message(
+                                    chat_id,
+                                    f"You're welcome, <b>{cust.name}</b>! Let me know anytime you need groceries or Khata updates. 🙏",
+                                    _main_menu_keyboard(),
+                                )
+                                continue
+                            if lower_txt in ("hi", "hello", "hey", "hii", "hiii", "namaste", "namaskar", "good morning", "good evening"):
+                                await _react_to_message(client, chat_id, msg_id, "🤝")
+                                await _send_main_menu(chat_id, cust, session)
+                                continue
+
                         # Ordering via text list OR voice note (works in ordering mode OR anytime user sends items directly)
                         transcript = ""
                         if voice:
+                            await _react_to_message(client, chat_id, msg_id, "👀")
                             file_id = voice["file_id"]
                             f_resp = await client.get(f"{TELEGRAM_API_BASE}/getFile?file_id={file_id}")
                             if f_resp.status_code == 200:
@@ -717,8 +712,8 @@ async def run_telegram_polling():
                                     "⚠️ Couldn't hear that clearly. Please try recording again or type your items.",
                                 )
                                 continue
-                            await send_telegram_message(chat_id, f"🎙️ <i>\"{transcript}\"</i>")
                         elif text_input:
+                            await _react_to_message(client, chat_id, msg_id, "👍")
                             transcript = text_input
                         else:
                             continue
