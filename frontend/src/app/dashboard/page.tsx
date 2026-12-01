@@ -131,7 +131,7 @@ function getStatusBadge(status: string): { label: string; className: string } {
 }
 
 export default function VendorDashboard() {
-  const [activeTab, setActiveTab] = useState<"orders" | "ledger" | "catalog">(
+  const [activeTab, setActiveTab] = useState<"orders" | "ledger" | "catalog" | "cash">(
     "orders"
   );
   const [orders, setOrders] = useState<Order[]>([]);
@@ -152,6 +152,9 @@ export default function VendorDashboard() {
   const [reminderEnabled, setReminderEnabled] = useState<boolean>(true);
   const [sendingAllReminders, setSendingAllReminders] = useState<boolean>(false);
   const [reminderBanner, setReminderBanner] = useState<string | null>(null);
+  const [cashAmounts, setCashAmounts] = useState<Record<number, string>>({});
+  const [recordingCashId, setRecordingCashId] = useState<number | null>(null);
+  const [cashNotice, setCashNotice] = useState<string | null>(null);
 
   // Inventory quick-update & add-item state
   const [updatingItemId, setUpdatingItemId] = useState<number | null>(null);
@@ -320,6 +323,49 @@ export default function VendorDashboard() {
       setTimeout(() => setReminderBanner(null), 4000);
     } finally {
       setSendingAllReminders(false);
+    }
+  };
+
+  const handleRecordCashPayment = async (cust: Customer) => {
+    const rawVal = cashAmounts[cust.id] ?? cust.current_balance.toFixed(0);
+    const amount = parseFloat(rawVal);
+    if (!Number.isFinite(amount) || amount <= 0 || amount > cust.current_balance + 0.01) {
+      setCashNotice(`Enter a valid amount between ₹1 and ₹${cust.current_balance.toFixed(2)}.`);
+      setTimeout(() => setCashNotice(null), 4000);
+      return;
+    }
+    setRecordingCashId(cust.id);
+    try {
+      const res = await fetch(
+        `${BACKEND_URL}/api/customers/${cust.id}/record-cash-payment`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ amount }),
+        }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        setCashNotice(
+          `✓ Recorded ₹${Number(data.amount_paid).toFixed(0)} cash from ${cust.name}. Remaining Khata: ₹${Number(data.new_balance).toFixed(0)}.`
+        );
+        setTimeout(() => setCashNotice(null), 5000);
+        setCashAmounts((prev) => {
+          const next = { ...prev };
+          delete next[cust.id];
+          return next;
+        });
+        await fetchData();
+      } else {
+        const err = await res.json().catch(() => ({}));
+        setCashNotice(err.detail || "Could not record cash payment.");
+        setTimeout(() => setCashNotice(null), 4000);
+      }
+    } catch {
+      setCashNotice("Network error recording cash payment.");
+      setTimeout(() => setCashNotice(null), 4000);
+    } finally {
+      setRecordingCashId(null);
     }
   };
 
@@ -560,6 +606,16 @@ export default function VendorDashboard() {
             }`}
           >
             Store Inventory ({catalog.length} items)
+          </button>
+          <button
+            onClick={() => setActiveTab("cash")}
+            className={`px-4 py-2 text-xs font-semibold rounded-full transition-all cursor-pointer ${
+              activeTab === "cash"
+                ? "bg-[#059669] text-white shadow-[0_6px_16px_-4px_rgba(5,150,105,0.45)]"
+                : "text-slate-600 hover:text-[#13121E] hover:bg-white/80"
+            }`}
+          >
+            Cash Counter ({customers.filter((c) => c.current_balance > 0).length} due)
           </button>
         </div>
 
@@ -1183,6 +1239,129 @@ export default function VendorDashboard() {
                 </tbody>
               </table>
             </div>
+          </div>
+        )}
+
+        {/* Tab 4: Cash Counter (Mark Full or Partial Cash Paid) */}
+        {activeTab === "cash" && (
+          <div className="rounded-[24px] bg-white/80 backdrop-blur-md border border-white/90 shadow-[0_12px_36px_-12px_rgba(30,32,51,0.08)] overflow-hidden">
+            <div className="p-5 border-b border-slate-200/75 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-bold text-[#13121E] text-base tracking-tight">
+                  Cash Counter — Mark Cash Received
+                </h3>
+                <p className="text-xs text-slate-600">
+                  Enter the full or partial cash amount handed at the counter and click the tick to settle Khata immediately
+                </p>
+              </div>
+            </div>
+
+            {cashNotice && (
+              <div className="px-5 py-2.5 bg-emerald-50 border-b border-emerald-200/80 text-xs font-medium text-emerald-800">
+                {cashNotice}
+              </div>
+            )}
+
+            {customers.filter((c) => c.current_balance > 0).length === 0 ? (
+              <div className="p-10 text-center text-slate-500 text-xs">
+                🎉 No pending Khata cash dues right now — every customer account is settled!
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#F4F7FE] text-slate-600 border-b border-slate-200/80">
+                    <tr>
+                      <th className="p-3.5 font-semibold">Customer</th>
+                      <th className="p-3.5 font-semibold">Total Due</th>
+                      <th className="p-3.5 font-semibold">Cash Received (₹)</th>
+                      <th className="p-3.5 font-semibold text-right">Confirm</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200/60">
+                    {customers
+                      .filter((c) => c.current_balance > 0)
+                      .map((c) => {
+                        const inputVal =
+                          cashAmounts[c.id] ?? c.current_balance.toFixed(0);
+                        const isBusy = recordingCashId === c.id;
+                        return (
+                          <tr
+                            key={c.id}
+                            className="hover:bg-emerald-50/35 transition-colors"
+                          >
+                            <td className="p-3.5">
+                              <div className="font-semibold text-[#13121E]">
+                                {c.name}
+                              </div>
+                              {c.phone && (
+                                <div className="text-[11px] text-slate-500">
+                                  {c.phone}
+                                </div>
+                              )}
+                            </td>
+                            <td className="p-3.5 font-bold text-rose-600 tabular-nums">
+                              ₹{c.current_balance.toFixed(2)}
+                            </td>
+                            <td className="p-3.5">
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="number"
+                                  min="1"
+                                  max={c.current_balance}
+                                  step="1"
+                                  value={inputVal}
+                                  onChange={(e) =>
+                                    setCashAmounts((prev) => ({
+                                      ...prev,
+                                      [c.id]: e.target.value,
+                                    }))
+                                  }
+                                  className="w-24 px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-[#13121E] tabular-nums"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setCashAmounts((prev) => ({
+                                      ...prev,
+                                      [c.id]: (c.current_balance / 2).toFixed(0),
+                                    }))
+                                  }
+                                  className="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium cursor-pointer"
+                                >
+                                  Half
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setCashAmounts((prev) => ({
+                                      ...prev,
+                                      [c.id]: c.current_balance.toFixed(0),
+                                    }))
+                                  }
+                                  className="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium cursor-pointer"
+                                >
+                                  Full
+                                </button>
+                              </div>
+                            </td>
+                            <td className="p-3.5 text-right">
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleRecordCashPayment(c)}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#059669] hover:bg-[#047857] disabled:opacity-50 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+                              >
+                                <Check weight="bold" className="w-3.5 h-3.5" />
+                                <span>{isBusy ? "Saving..." : "Paid Cash"}</span>
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         )}
       </main>

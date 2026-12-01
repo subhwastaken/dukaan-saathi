@@ -14,10 +14,11 @@ from openai import AsyncOpenAI
 
 from backend.db.session import get_db, AsyncSessionLocal
 from backend.db.models import Customer, LedgerEntry, Order
-from backend.db.ledger import calculate_customer_balance, calculate_all_customer_balances, to_decimal
+from backend.db.ledger import calculate_customer_balance, calculate_all_customer_balances, record_payment_entry, to_decimal
 from backend.config import settings
-from backend.integrations.telegram_bot import send_khata_payment_reminder
+from backend.integrations.telegram_bot import send_khata_payment_reminder, send_telegram_message
 from backend.agents.band_bus import post_to_band_room
+from backend.api.routes_events import event_manager
 
 router = APIRouter(prefix="/api/customers", tags=["Customers"])
 
@@ -60,6 +61,11 @@ class ReminderDraftRequest(BaseModel):
 class ReminderScheduleRequest(BaseModel):
     day_of_month: int = 1
     enabled: bool = True
+
+
+class CashPaymentRequest(BaseModel):
+    amount: float
+    notes: Optional[str] = None
 
 
 async def dispatch_all_due_reminders(session: AsyncSession, trigger: str = "manual") -> Dict[str, Any]:
@@ -126,6 +132,64 @@ async def update_reminder_schedule(req: ReminderScheduleRequest):
 @router.post("/send-due-reminders")
 async def send_due_reminders_now(session: AsyncSession = Depends(get_db)):
     return await dispatch_all_due_reminders(session, trigger="manual")
+
+
+@router.post("/{customer_id}/record-cash-payment")
+async def record_counter_cash_payment(
+    customer_id: int,
+    req: CashPaymentRequest,
+    session: AsyncSession = Depends(get_db),
+):
+    """Shopkeeper counter tick-off for full or partial cash payment against a customer's Khata balance."""
+    cust = (await session.execute(select(Customer).where(Customer.id == customer_id))).scalar_one_or_none()
+    if not cust:
+        raise HTTPException(status_code=404, detail="Customer not found")
+
+    current_bal = float(await calculate_customer_balance(session, customer_id))
+    if current_bal <= 0:
+        raise HTTPException(status_code=400, detail="Customer has no outstanding Khata balance")
+
+    amt = round(float(req.amount), 2)
+    if amt <= 0 or amt > current_bal + 0.01:
+        raise HTTPException(status_code=400, detail=f"Amount must be between ₹1 and ₹{current_bal:.2f}")
+
+    pay_dec = to_decimal(min(amt, current_bal))
+    await record_payment_entry(
+        session=session,
+        customer_id=cust.id,
+        order_id=None,
+        amount=pay_dec,
+        approved_by_vendor=True,
+        notes=(req.notes or "").strip() or f"Cash collected at counter ({cust.name})",
+    )
+    await session.commit()
+    new_bal = float(await calculate_customer_balance(session, cust.id))
+
+    asyncio.create_task(
+        post_to_band_room(
+            sender_role="merchant",
+            content=f"[CASH COLLECTED] {cust.name} paid ₹{float(pay_dec):.0f} cash at counter. Remaining Khata balance: ₹{new_bal:.0f}.",
+            mention_roles=["owner"],
+        )
+    )
+    tid = (cust.telegram_id or "").strip()
+    if tid.lstrip("-").isdigit():
+        asyncio.create_task(
+            send_telegram_message(
+                tid,
+                f"💵 <b>Cash Payment Confirmed — ₹{float(pay_dec):.0f}</b>\n\n"
+                f"Thank you, <b>{cust.name}</b>! Your counter cash payment has been recorded.\n"
+                f"📒 Remaining Khata Balance: <b>₹{new_bal:.0f}</b> 🙏",
+            )
+        )
+    await event_manager.broadcast("ledger_updated", {"customer_id": cust.id, "new_balance": new_bal})
+    return {
+        "status": "paid",
+        "customer_id": cust.id,
+        "customer_name": cust.name,
+        "amount_paid": float(pay_dec),
+        "new_balance": new_bal,
+    }
 
 @router.get("")
 async def list_customers(session: AsyncSession = Depends(get_db)):
