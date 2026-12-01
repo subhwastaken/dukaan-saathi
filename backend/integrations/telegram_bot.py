@@ -197,20 +197,55 @@ def _format_cart_lines(cart: List[Dict[str, Any]]) -> str:
     return "\n".join(lines) + f"\n\n💰 <b>Total: ₹{total:.0f}</b>"
 
 
+def _extract_qty_and_query(chunk: str) -> tuple[float, str]:
+    """Extracts numeric/Hindi/English quantity from a single item phrase (e.g. 'half litre milk' -> (0.5, 'milk'))."""
+    s = chunk.strip()
+    low = s.lower()
+    qty = 1.0
+    # Grams / ml -> convert to kg / litre
+    m_small = re.search(r"(\d+(?:\.\d+)?)\s*(?:g|gm|gms|gram|grams|ml|ग्राम|एमएल)\b", low)
+    if m_small:
+        qty = round(float(m_small.group(1)) / 1000.0, 3)
+        s = re.sub(r"(\d+(?:\.\d+)?)\s*(?:g|gm|gms|gram|grams|ml|ग्राम|एमएल)\b", " ", s, count=1, flags=re.I)
+    elif re.search(r"\b(?:half|aadha|adha)\b|आधा", low):
+        qty = 0.5
+        s = re.sub(r"\b(?:half|aadha|adha)\b|आधा", " ", s, count=1, flags=re.I)
+    elif re.search(r"\b(?:quarter|paav|pav)\b|पाव", low):
+        qty = 0.25
+        s = re.sub(r"\b(?:quarter|paav|pav)\b|पाव", " ", s, count=1, flags=re.I)
+    elif re.search(r"\b(?:dedh)\b|डेढ़", low):
+        qty = 1.5
+        s = re.sub(r"\b(?:dedh)\b|डेढ़", " ", s, count=1, flags=re.I)
+    else:
+        m_num = re.search(r"\b(\d+(?:\.\d+)?)\b", low)
+        if m_num:
+            qty = float(m_num.group(1))
+            s = re.sub(r"\b\d+(?:\.\d+)?\b", " ", s, count=1)
+    # Strip unit & filler words so catalog matcher sees clean item names
+    s = re.sub(
+        r"\b(?:kg|kgs|kilo|kilogram|litre|litres|liter|liters|ltr|l|packet|packets|pkt|pack|piece|pieces|pcs|of|give|me|please|want|need|order|add|send|chahiye|dena|de\s+do|daal\s+do)\b"
+        r"|किलो|लीटर|पैकेट|चाहिए|देना|दे\s+दो|डाल\s+दो|मुझे|भैया|एक|दो",
+        " ",
+        s,
+        flags=re.I,
+    )
+    clean = " ".join(s.split()).strip(" -.,")
+    return max(0.05, qty), clean
+
+
 async def _parse_items_to_cart(session, text: str, cart: List[Dict[str, Any]]) -> List[str]:
-    """Extracts items from English/Hindi/Hinglish text or voice transcript using CustomerVoiceAgent + live Neon catalog."""
-    from backend.agents.customer_agent import CustomerVoiceAgent
+    """Splits English/Hindi/Hinglish text or voice transcript into items and matches against live Neon catalog."""
+    raw_items: List[Dict[str, Any]] = []
+    for chunk in re.split(r"[\n,;]+|\s+and\s+|\s+aur\s+|\s+और\s+", text, flags=re.I):
+        c = chunk.strip()
+        if not c:
+            continue
+        qty, clean_name = _extract_qty_and_query(c)
+        if clean_name:
+            raw_items.append({"raw_text": clean_name, "qty": qty, "unit": "unit"})
 
-    agent = CustomerVoiceAgent()
-    extracted = await agent.extract_order_intent(text, "en")
-    raw_items = extracted.get("items") or []
-
-    # Fallback: split comma/newline list if LLM returned empty
     if not raw_items:
-        for chunk in re.split(r"[\n,]+|\s+and\s+|\s+और\s+", text):
-            c = chunk.strip()
-            if c:
-                raw_items.append({"raw_text": c, "qty": 1.0, "unit": "unit"})
+        return ["⚠️ Could not find any grocery items in that message. Try: <i>1 kg atta, 0.5 litre milk</i>"]
 
     cat_rows = (await session.execute(select(CatalogItem))).scalars().all()
     catalog = [
@@ -230,18 +265,18 @@ async def _parse_items_to_cart(session, text: str, cart: List[Dict[str, Any]]) -
     notes: List[str] = []
     in_stock_map = {c.name: c for c in cat_rows}
     for m in matched:
-        name = m.get("catalog_name")
+        name = m.get("name") or m.get("catalog_name")
         if not name or name not in in_stock_map:
             notes.append(f"⚠️ Could not find '{m.get('raw_text', '')}' in store inventory.")
             continue
         cat_obj = in_stock_map[name]
-        req_qty = max(0.1, float(m.get("qty") or 1.0))
+        req_qty = max(0.05, float(m.get("qty") or 1.0))
         if float(cat_obj.stock_qty) <= 0:
             notes.append(f"❌ <b>{cat_obj.name}</b> is currently out of stock.")
             continue
         existing = next((x for x in cart if x["name"] == cat_obj.name), None)
         if existing:
-            existing["qty"] = float(existing["qty"]) + req_qty
+            existing["qty"] = round(float(existing["qty"]) + req_qty, 3)
         else:
             cart.append({
                 "name": cat_obj.name,
@@ -705,7 +740,7 @@ async def run_telegram_polling():
                                         f"https://api.telegram.org/file/bot{settings.TELEGRAM_BOT_TOKEN}/{file_path}"
                                     )
                                     if a_resp.status_code == 200:
-                                        transcript = transcribe_audio_bytes(a_resp.content)
+                                        transcript = await asyncio.to_thread(transcribe_audio_bytes, a_resp.content)
                             if not transcript:
                                 await send_telegram_message(
                                     chat_id,
@@ -728,5 +763,6 @@ async def run_telegram_polling():
                             _cart_keyboard(),
                         )
 
-            except Exception:
+            except Exception as e:
+                print(f"Telegram polling error: {e}", flush=True)
                 await asyncio.sleep(2)
