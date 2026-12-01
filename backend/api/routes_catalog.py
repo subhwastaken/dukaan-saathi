@@ -13,6 +13,7 @@ from pydantic import BaseModel
 
 from backend.db.session import get_db
 from backend.db.models import CatalogItem
+from backend.api.routes_orders import require_merchant_auth
 
 router = APIRouter(prefix="/api/catalog", tags=["Catalog"])
 
@@ -63,7 +64,7 @@ async def list_catalog(category: Optional[str] = None, session: AsyncSession = D
     return [_serialize_item(i) for i in res.scalars().all()]
 
 
-@router.post("")
+@router.post("", dependencies=[Depends(require_merchant_auth)])
 async def create_catalog_item(req: CatalogItemCreate, session: AsyncSession = Depends(get_db)):
     clean_name = req.name.strip()
     if not clean_name:
@@ -91,7 +92,7 @@ async def create_catalog_item(req: CatalogItemCreate, session: AsyncSession = De
     return _serialize_item(item)
 
 
-@router.patch("/{item_id}")
+@router.patch("/{item_id}", dependencies=[Depends(require_merchant_auth)])
 async def update_catalog_item(
     item_id: int,
     req: CatalogItemUpdate,
@@ -122,7 +123,7 @@ async def update_catalog_item(
     return _serialize_item(item)
 
 
-@router.delete("/{item_id}")
+@router.delete("/{item_id}", dependencies=[Depends(require_merchant_auth)])
 async def delete_catalog_item(item_id: int, session: AsyncSession = Depends(get_db)):
     item = (await session.execute(select(CatalogItem).where(CatalogItem.id == item_id))).scalar_one_or_none()
     if not item:

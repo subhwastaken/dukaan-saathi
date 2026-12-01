@@ -31,13 +31,11 @@ class Settings(BaseSettings):
     NVIDIA_BASE_URL: str = "https://integrate.api.nvidia.com/v1"
     NVIDIA_MODEL: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 
-    # Voice STT & TTS: Local Faster-Whisper + Local Kokoro-82M + Sarvam AI (Saarika STT & Bulbul TTS)
+    # Voice STT & TTS: Local MLX Whisper + Piper Hindi ONNX (USE_SARVAM=false) or Sarvam AI API (USE_SARVAM=true)
     USE_SARVAM: bool = Field(default=True)
     SARVAM_API_KEY: str = Field(default="")
-    KOKORO_MODEL_DIR: str = Field(default="models/kokoro")
     PIPER_MODEL_DIR: str = Field(default="models/piper")
     WHISPER_MODEL_DIR: str = Field(default="models/whisper")
-    GROQ_API_KEY: str = Field(default="")
 
     # LiveKit Real-Time Voice Pipeline (defaults match `livekit-server --dev`; override in .env for LiveKit Cloud)
     LIVEKIT_URL: str = Field(default="ws://localhost:7880")

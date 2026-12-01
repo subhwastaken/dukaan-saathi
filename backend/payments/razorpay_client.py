@@ -127,9 +127,8 @@ async def create_live_razorpay_qr(
     safe_amount = max(1.0, float(amount_inr))
     amount_paise = int(round(safe_amount * 100))
     ref_id = f"ds_{int(time.time() * 1000)}"
-    phone = (customer_phone or "+919876543210").strip()
-    if not phone.startswith("+"):
-        phone = "+91" + "".join(ch for ch in phone if ch.isdigit())[-10:]
+    raw_digits = "".join(ch for ch in (customer_phone or "") if ch.isdigit())
+    phone = f"+91{raw_digits[-10:]}" if len(raw_digits) >= 10 else "+919876543210"
 
     auth = (settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET)
     try:
