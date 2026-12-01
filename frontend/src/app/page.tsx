@@ -131,6 +131,7 @@ export default function DukaanSaathiVoicePage() {
   const [customerConfirmed, setCustomerConfirmed] = useState(false);
 
   const [isMuted, setIsMuted] = useState(false);
+  const [isTelegramQrOpen, setIsTelegramQrOpen] = useState(false);
   const [isRazorpayOpen, setIsRazorpayOpen] = useState(false);
   const [razorpayMode, setRazorpayMode] = useState<"upi" | "card">("upi");
   const [razorpayLink, setRazorpayLink] = useState<RazorpayLinkInfo | null>(
@@ -749,15 +750,14 @@ export default function DukaanSaathiVoicePage() {
               </span>
             </div>
 
-            <a
-              href="https://t.me/DukaanSaathi_Bot"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hidden md:flex items-center gap-1.5 text-xs font-medium text-[#4B526E] hover:text-[#2563EB] px-3 py-1.5 rounded-full bg-white/70 hover:bg-white border border-slate-200/75 transition-all"
+            <button
+              type="button"
+              onClick={() => setIsTelegramQrOpen(true)}
+              className="hidden md:flex items-center gap-1.5 text-xs font-medium text-[#4B526E] hover:text-[#2563EB] px-3 py-1.5 rounded-full bg-white/70 hover:bg-white border border-slate-200/75 transition-all cursor-pointer"
             >
               <PaperPlaneTilt weight="duotone" className="w-3.5 h-3.5 text-[#2563EB]" />
               <span>@DukaanSaathi_Bot</span>
-            </a>
+            </button>
           </div>
 
           {/* Customer Khata Switcher & Balance Pills */}
@@ -1464,6 +1464,57 @@ export default function DukaanSaathiVoicePage() {
               <CheckCircle weight="duotone" className="w-4 h-4 text-emerald-300" />
               <span>Confirm Payment (Test)</span>
             </ShinyButton>
+          </div>
+        </div>
+      )}
+
+      {/* Telegram Bot QR Modal */}
+      {isTelegramQrOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 backdrop-blur-md p-4"
+          onClick={() => setIsTelegramQrOpen(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-3xl bg-white border border-slate-200/90 shadow-2xl p-6 space-y-4 text-center"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-sm font-semibold text-[#13121E]">
+                <PaperPlaneTilt weight="duotone" className="w-4 h-4 text-[#2563EB]" />
+                <span>@DukaanSaathi_Bot</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsTelegramQrOpen(false)}
+                className="text-xs font-medium text-[#69708C] hover:text-[#13121E] px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 transition-colors cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+
+            <p className="text-xs text-[#69708C]">
+              Scan with your phone camera to order Kirana items or pay Khata on Telegram.
+            </p>
+
+            <div className="flex justify-center py-2">
+              <div className="p-3 rounded-2xl bg-white border border-slate-200 shadow-xs">
+                <img
+                  src="/telegram-bot-qr.png"
+                  alt="Scan to open @DukaanSaathi_Bot on Telegram"
+                  className="w-52 h-52 object-contain"
+                />
+              </div>
+            </div>
+
+            <a
+              href="https://t.me/DukaanSaathi_Bot"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center justify-center gap-1.5 w-full text-center py-2.5 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold text-xs transition-all shadow-sm"
+            >
+              <PaperPlaneTilt weight="duotone" className="w-3.5 h-3.5" />
+              <span>Open in Telegram ↗</span>
+            </a>
           </div>
         </div>
       )}
