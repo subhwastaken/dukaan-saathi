@@ -9,7 +9,9 @@ Interactive menu-driven Kirana ordering & Khata repayment bot (universal English
 """
 import asyncio
 import io
+import json
 import re
+import time
 from decimal import Decimal
 from typing import Dict, Any, List, Optional
 import httpx
@@ -29,7 +31,7 @@ from backend.db.ledger import (
 from backend.payments.razorpay_client import create_live_razorpay_qr
 from backend.agents.band_bus import post_to_band_room
 from backend.api.routes_events import event_manager
-from skills.indic_kirana_matcher.scripts.match import match_order_items
+from backend.api.routes_conversational import _get_nim_clients
 
 TELEGRAM_API_BASE = f"https://api.telegram.org/bot{settings.TELEGRAM_BOT_TOKEN}"
 
@@ -44,8 +46,10 @@ def _get_session(chat_id: str) -> Dict[str, Any]:
             "mode": "idle",  # idle | ask_name | ask_phone | ordering | ask_khata_amount
             "pending_name": "",
             "cart": [],
+            "history": [],  # recent user/assistant turns so follow-ups ("mustard oil", "make it 2") work naturally
             "pending_upi_link": None,
             "pending_khata_pay": None,
+            "last_cb": ("", 0.0),
         },
     )
 
@@ -197,83 +201,93 @@ def _format_cart_lines(cart: List[Dict[str, Any]]) -> str:
     return "\n".join(lines) + f"\n\n💰 <b>Total: ₹{total:.0f}</b>"
 
 
-def _extract_qty_and_query(chunk: str) -> tuple[float, str]:
-    """Extracts numeric/Hindi/English quantity from a single item phrase (e.g. 'half litre milk' -> (0.5, 'milk'))."""
-    s = chunk.strip()
-    low = s.lower()
-    qty = 1.0
-    # Grams / ml -> convert to kg / litre
-    m_small = re.search(r"(\d+(?:\.\d+)?)\s*(?:g|gm|gms|gram|grams|ml|ग्राम|एमएल)\b", low)
-    if m_small:
-        qty = round(float(m_small.group(1)) / 1000.0, 3)
-        s = re.sub(r"(\d+(?:\.\d+)?)\s*(?:g|gm|gms|gram|grams|ml|ग्राम|एमएल)\b", " ", s, count=1, flags=re.I)
-    elif re.search(r"\b(?:half|aadha|adha)\b|आधा", low):
-        qty = 0.5
-        s = re.sub(r"\b(?:half|aadha|adha)\b|आधा", " ", s, count=1, flags=re.I)
-    elif re.search(r"\b(?:quarter|paav|pav)\b|पाव", low):
-        qty = 0.25
-        s = re.sub(r"\b(?:quarter|paav|pav)\b|पाव", " ", s, count=1, flags=re.I)
-    elif re.search(r"\b(?:dedh)\b|डेढ़", low):
-        qty = 1.5
-        s = re.sub(r"\b(?:dedh)\b|डेढ़", " ", s, count=1, flags=re.I)
-    else:
-        m_num = re.search(r"\b(\d+(?:\.\d+)?)\b", low)
-        if m_num:
-            qty = float(m_num.group(1))
-            s = re.sub(r"\b\d+(?:\.\d+)?\b", " ", s, count=1)
-    # Strip unit & filler words so catalog matcher sees clean item names
-    s = re.sub(
-        r"\b(?:kg|kgs|kilo|kilogram|litre|litres|liter|liters|ltr|l|packet|packets|pkt|pack|piece|pieces|pcs|of|give|me|please|want|need|order|add|send|chahiye|dena|de\s+do|daal\s+do)\b"
-        r"|किलो|लीटर|पैकेट|चाहिए|देना|दे\s+दो|डाल\s+दो|मुझे|भैया|एक|दो",
-        " ",
-        s,
-        flags=re.I,
-    )
-    clean = " ".join(s.split()).strip(" -.,")
-    return max(0.05, qty), clean
-
-
-async def _parse_items_to_cart(session, text: str, cart: List[Dict[str, Any]]) -> List[str]:
-    """Splits English/Hindi/Hinglish text or voice transcript into items and matches against live Neon catalog."""
-    raw_items: List[Dict[str, Any]] = []
-    for chunk in re.split(r"[\n,;]+|\s+and\s+|\s+aur\s+|\s+और\s+", text, flags=re.I):
-        c = chunk.strip()
-        if not c:
-            continue
-        qty, clean_name = _extract_qty_and_query(c)
-        if clean_name:
-            raw_items.append({"raw_text": clean_name, "qty": qty, "unit": "unit"})
-
-    if not raw_items:
-        return ["⚠️ Could not find any grocery items in that message. Try: <i>1 kg atta, 0.5 litre milk</i>"]
-
+async def _llm_understand_telegram_order(
+    session,
+    user_text: str,
+    st: Dict[str, Any],
+) -> tuple[str, bool]:
+    """
+    Uses NVIDIA NIM (Nemotron) with live Neon inventory + chat history to understand natural human
+    English/Hindi/Hinglish orders, update the cart, or ask ONE clarifying question when ambiguous.
+    Returns (reply_text, ready_to_pay).
+    """
     cat_rows = (await session.execute(select(CatalogItem))).scalars().all()
-    catalog = [
-        {
-            "id": c.id,
-            "sku_code": c.sku_code,
-            "name": c.name,
-            "unit": c.unit,
-            "unit_price": float(c.unit_price),
-            "stock_qty": float(c.stock_qty),
-            "aliases_json": c.aliases_json,
-        }
-        for c in cat_rows
-    ]
+    in_stock = [c for c in cat_rows if float(c.stock_qty) > 0]
+    out_stock = [c for c in cat_rows if float(c.stock_qty) <= 0]
+    by_name_lower = {c.name.lower(): c for c in in_stock}
 
-    matched = match_order_items(raw_items, catalog).get("matches", [])
-    notes: List[str] = []
-    in_stock_map = {c.name: c for c in cat_rows}
-    for m in matched:
-        name = m.get("name") or m.get("catalog_name")
-        if not name or name not in in_stock_map:
-            notes.append(f"⚠️ Could not find '{m.get('raw_text', '')}' in store inventory.")
+    inv_list = ", ".join(f"{c.name} ({c.unit})" for c in in_stock)
+    oos_list = ", ".join(c.name for c in out_stock) or "none"
+    cart: List[Dict[str, Any]] = st["cart"]
+    cart_str = (
+        ", ".join(f"{i['name']} ({float(i['qty']):g} {i['unit']})" for i in cart)
+        if cart
+        else "empty"
+    )
+
+    system_prompt = (
+        "You are Dukaan Saathi's friendly Kirana store assistant on Telegram. "
+        "Customers send natural spoken voice transcripts or text in English, Hindi, or Hinglish "
+        "(e.g., 'bhaiya 1l doodh dena', 'ek kilo aata aur aadha kilo chini', '1 litre tel').\n"
+        f"IN-STOCK INVENTORY (exact names & units): {inv_list}\n"
+        f"OUT OF STOCK: {oos_list}\n"
+        f"CURRENT CART: {cart_str}\n\n"
+        "Return STRICT JSON ONLY (no markdown, no extra text):\n"
+        '{"reply": "1-2 short warm English sentences", "add": [{"name": "EXACT_IN_STOCK_NAME", "qty": 1.0}], '
+        '"set_qty": [{"name": "EXACT_IN_STOCK_NAME", "qty": 2.0}], "remove": ["EXACT_IN_STOCK_NAME"], "ready_to_pay": false}\n'
+        "Rules:\n"
+        "1. Understand natural speech & Indian food names (doodh=Amul Taaza Toned Milk (1 Litre), aata=Aashirvaad Shudh Chakki Atta, "
+        "chini=Madhur Pure Sugar, sarson tel/mustard oil=Fortune Kachi Ghani Mustard Oil, 500g/500ml/aadha/half=0.5, 250g/paav=0.25, 100g=0.1).\n"
+        "2. If ONLY ONE in-stock item matches (e.g. doodh, atta, sugar, salt), add it immediately in 'add'.\n"
+        "3. If AMBIGUOUS (e.g. 'tel' when 3 oils exist, or 'dal' when multiple dals exist, or unclear quantity for loose item), "
+        "do NOT guess — leave 'add' empty and ask ONE short clarifying question in 'reply' listing at most 3 options.\n"
+        "4. If the requested item is OUT OF STOCK, leave 'add' empty, say it's out of stock in 'reply', and suggest ONE in-stock alternative.\n"
+        "5. If the user says they are done / checkout / bill / pay now, set ready_to_pay=true.\n"
+        "6. Always reply in clean, warm, simple English."
+    )
+
+    messages: List[Dict[str, str]] = [{"role": "system", "content": system_prompt}]
+    for h in st.get("history", [])[-6:]:
+        messages.append(h)
+    messages.append({"role": "user", "content": user_text})
+
+    parsed: Optional[Dict[str, Any]] = None
+    for client in _get_nim_clients():
+        for model_id in (settings.NVIDIA_MODEL, "nvidia/nemotron-3-ultra-550b-a55b"):
+            try:
+                resp = await client.chat.completions.create(
+                    model=model_id,
+                    messages=messages,
+                    temperature=0.15,
+                    max_tokens=260,
+                    extra_body={"chat_template_kwargs": {"enable_thinking": False}},
+                )
+                raw = (resp.choices[0].message.content or "").strip()
+                m = re.search(r"\{[\s\S]*\}", raw)
+                if m:
+                    parsed = json.loads(m.group(0))
+                    break
+            except Exception as e:
+                print(f"Telegram NIM parse fallback ({model_id}): {e}", flush=True)
+        if parsed:
+            break
+
+    if not parsed:
+        return "Sorry, I didn't catch that clearly — could you say which item and quantity you'd like?", False
+
+    def _resolve_item(raw_name: str) -> Optional[CatalogItem]:
+        q = (raw_name or "").strip().lower()
+        if not q:
+            return None
+        if q in by_name_lower:
+            return by_name_lower[q]
+        return next((c for c in in_stock if q in c.name.lower() or c.name.lower() in q), None)
+
+    for entry in parsed.get("add") or []:
+        cat_obj = _resolve_item(str(entry.get("name", "")))
+        if not cat_obj:
             continue
-        cat_obj = in_stock_map[name]
-        req_qty = max(0.05, float(m.get("qty") or 1.0))
-        if float(cat_obj.stock_qty) <= 0:
-            notes.append(f"❌ <b>{cat_obj.name}</b> is currently out of stock.")
-            continue
+        req_qty = max(0.05, float(entry.get("qty") or 1.0))
         existing = next((x for x in cart if x["name"] == cat_obj.name), None)
         if existing:
             existing["qty"] = round(float(existing["qty"]) + req_qty, 3)
@@ -284,8 +298,38 @@ async def _parse_items_to_cart(session, text: str, cart: List[Dict[str, Any]]) -
                 "unit": cat_obj.unit,
                 "price": float(cat_obj.unit_price),
             })
-        notes.append(f"✅ Added {req_qty:g} {cat_obj.unit} <b>{cat_obj.name}</b>")
-    return notes
+
+    for entry in parsed.get("set_qty") or []:
+        cat_obj = _resolve_item(str(entry.get("name", "")))
+        if not cat_obj:
+            continue
+        new_qty = float(entry.get("qty") or 0.0)
+        existing = next((x for x in cart if x["name"] == cat_obj.name), None)
+        if new_qty <= 0:
+            if existing:
+                cart.remove(existing)
+        elif existing:
+            existing["qty"] = round(new_qty, 3)
+        else:
+            cart.append({
+                "name": cat_obj.name,
+                "qty": round(new_qty, 3),
+                "unit": cat_obj.unit,
+                "price": float(cat_obj.unit_price),
+            })
+
+    for rem_name in parsed.get("remove") or []:
+        cat_obj = _resolve_item(str(rem_name))
+        target = cat_obj.name.lower() if cat_obj else str(rem_name).strip().lower()
+        cart[:] = [x for x in cart if x["name"].lower() != target]
+
+    reply = str(parsed.get("reply") or "").strip() or "Got it! Anything else you'd like to add?"
+    st.setdefault("history", []).extend([
+        {"role": "user", "content": user_text},
+        {"role": "assistant", "content": reply},
+    ])
+    st["history"] = st["history"][-6:]
+    return reply, bool(parsed.get("ready_to_pay"))
 
 
 async def _find_customer_by_chat(session, chat_id: str) -> Optional[Customer]:
@@ -310,6 +354,13 @@ async def _handle_callback(client: httpx.AsyncClient, cb: Dict[str, Any]) -> Non
     chat_id = str(cb["message"]["chat"]["id"])
     data = cb.get("data", "")
     st = _get_session(chat_id)
+
+    # Debounce accidental rapid double-taps on the same button (1.5s)
+    last_data, last_ts = st.get("last_cb", ("", 0.0))
+    now = time.monotonic()
+    if data == last_data and (now - last_ts) < 1.5:
+        return
+    st["last_cb"] = (data, now)
 
     async with AsyncSessionLocal() as session:
         cust = await _find_customer_by_chat(session, chat_id)
@@ -589,179 +640,191 @@ async def run_telegram_polling():
                     continue
 
                 for update in resp.json().get("result", []):
-                    offset = update["update_id"] + 1
-
-                    # 1. Handle inline button clicks
-                    if "callback_query" in update:
-                        await _handle_callback(client, update["callback_query"])
-                        continue
-
-                    msg = update.get("message")
-                    if not msg:
-                        continue
-
-                    chat_id = str(msg["chat"]["id"])
-                    msg_id = int(msg.get("message_id", 0))
-                    text_input = (msg.get("text") or "").strip()
-                    contact = msg.get("contact")
-                    voice = msg.get("voice") or msg.get("audio")
-                    st = _get_session(chat_id)
-
-                    async with AsyncSessionLocal() as session:
-                        cust = await _find_customer_by_chat(session, chat_id)
-
-                        # /start or /menu
-                        if text_input.startswith(("/start", "/menu")):
-                            if cust:
-                                st["mode"] = "idle"
-                                await _send_main_menu(chat_id, cust, session)
-                            else:
-                                st["mode"] = "ask_name"
-                                await send_telegram_message(
-                                    chat_id,
-                                    "🏪 <b>Welcome to Dukaan Saathi!</b>\n\n"
-                                    "To get started, please type your <b>full name</b>:",
-                                )
+                    offset = max(offset, int(update["update_id"]) + 1)
+                    try:
+                        # 1. Handle inline button clicks
+                        if "callback_query" in update:
+                            await _handle_callback(client, update["callback_query"])
                             continue
 
-                        # New-user onboarding: Step 1 (Name)
-                        if not cust and st["mode"] in ("idle", "ask_name"):
-                            if st["mode"] == "idle":
-                                st["mode"] = "ask_name"
-                                await send_telegram_message(
-                                    chat_id,
-                                    "🏪 <b>Welcome to Dukaan Saathi!</b> Please enter your <b>full name</b> first:",
-                                )
-                                continue
-                            clean_name = " ".join(text_input.split())
-                            if len(clean_name) < 2 or clean_name.isdigit():
-                                await send_telegram_message(chat_id, "⚠️ Please enter a valid name:")
-                                continue
-                            st["pending_name"] = clean_name.title()
-                            st["mode"] = "ask_phone"
-                            await send_telegram_message(
-                                chat_id,
-                                f"Thanks <b>{st['pending_name']}</b>! Now please send your <b>10-digit phone number</b> (or tap the button below):",
-                                {
-                                    "keyboard": [[{"text": "📱 Share Phone Number", "request_contact": True}]],
-                                    "resize_keyboard": True,
-                                    "one_time_keyboard": True,
-                                },
-                            )
+                        msg = update.get("message")
+                        if not msg:
                             continue
 
-                        # New-user onboarding: Step 2 (Phone -> link existing or create new Customer)
-                        if not cust and st["mode"] == "ask_phone":
-                            raw_phone = (contact.get("phone_number") if contact else text_input) or ""
-                            digits = "".join(ch for ch in raw_phone if ch.isdigit())
-                            if len(digits) < 10:
-                                await send_telegram_message(chat_id, "⚠️ Please enter a valid 10-digit phone number (e.g. <code>9876541234</code>):")
-                                continue
-                            last10 = digits[-10:]
-                            norm_phone = f"+91{last10}"
-                            # Link to existing Neon customer if phone matches (avoids duplicates!)
-                            all_custs = (await session.execute(select(Customer))).scalars().all()
-                            existing = next(
-                                (
-                                    c for c in all_custs
-                                    if c.telegram_id != "walkin_guest"
-                                    and "".join(ch for ch in (c.phone or "") if ch.isdigit()).endswith(last10)
-                                ),
-                                None,
-                            )
-                            if existing:
-                                existing.telegram_id = chat_id
-                                await session.commit()
-                                cust = existing
-                            else:
-                                cust = Customer(
-                                    telegram_id=chat_id,
-                                    name=st["pending_name"] or "Customer",
-                                    phone=norm_phone,
-                                    preferred_language="en",
-                                    credit_limit=Decimal("2000.00"),
-                                )
-                                session.add(cust)
-                                await session.commit()
-                                await session.refresh(cust)
-                            st["mode"] = "idle"
-                            await send_telegram_message(
-                                chat_id,
-                                f"✅ <b>Account linked for {cust.name}!</b>",
-                                {"remove_keyboard": True},
-                            )
-                            await _send_main_menu(chat_id, cust, session)
-                            continue
+                        chat_id = str(msg["chat"]["id"])
+                        msg_id = int(msg.get("message_id", 0))
+                        text_input = (msg.get("text") or "").strip()
+                        contact = msg.get("contact")
+                        voice = msg.get("voice") or msg.get("audio")
+                        st = _get_session(chat_id)
 
-                        # Custom partial Khata repayment amount
-                        if cust and st["mode"] == "ask_khata_amount" and text_input:
-                            nums = re.findall(r"\d+(?:\.\d+)?", text_input)
-                            bal = float(await calculate_customer_balance(session, cust.id))
-                            if not nums:
-                                await send_telegram_message(chat_id, "⚠️ Please enter a valid number (e.g. <code>200</code>):")
-                                continue
-                            amt = float(nums[0])
-                            if amt <= 0 or amt > bal:
-                                await send_telegram_message(
-                                    chat_id,
-                                    f"⚠️ Please enter an amount between ₹1 and ₹{bal:.0f}:",
-                                )
-                                continue
-                            st["mode"] = "idle"
-                            await _send_khata_upi_link(chat_id, cust, amt, st)
-                            continue
+                        async with AsyncSessionLocal() as session:
+                            cust = await _find_customer_by_chat(session, chat_id)
 
-                        # Friendly conversational messages (thanks / greetings) -> emoji reaction + warm reply
-                        lower_txt = re.sub(r"[^\w\s]", "", text_input.lower()).strip()
-                        if cust and lower_txt and not voice:
-                            if any(w in lower_txt for w in ("thank", "thanks", "thx", "shukriya", "dhanyavaad", "dhanyawad", "ty")):
-                                await _react_to_message(client, chat_id, msg_id, "❤️")
-                                await send_telegram_message(
-                                    chat_id,
-                                    f"You're welcome, <b>{cust.name}</b>! Let me know anytime you need groceries or Khata updates. 🙏",
-                                    _main_menu_keyboard(),
-                                )
-                                continue
-                            if lower_txt in ("hi", "hello", "hey", "hii", "hiii", "namaste", "namaskar", "good morning", "good evening"):
-                                await _react_to_message(client, chat_id, msg_id, "🤝")
-                                await _send_main_menu(chat_id, cust, session)
-                                continue
-
-                        # Ordering via text list OR voice note (works in ordering mode OR anytime user sends items directly)
-                        transcript = ""
-                        if voice:
-                            await _react_to_message(client, chat_id, msg_id, "👀")
-                            file_id = voice["file_id"]
-                            f_resp = await client.get(f"{TELEGRAM_API_BASE}/getFile?file_id={file_id}")
-                            if f_resp.status_code == 200:
-                                file_path = f_resp.json().get("result", {}).get("file_path")
-                                if file_path:
-                                    a_resp = await client.get(
-                                        f"https://api.telegram.org/file/bot{settings.TELEGRAM_BOT_TOKEN}/{file_path}"
+                            # /start or /menu
+                            if text_input.startswith(("/start", "/menu")):
+                                if cust:
+                                    st["mode"] = "idle"
+                                    await _send_main_menu(chat_id, cust, session)
+                                else:
+                                    st["mode"] = "ask_name"
+                                    await send_telegram_message(
+                                        chat_id,
+                                        "🏪 <b>Welcome to Dukaan Saathi!</b>\n\n"
+                                        "To get started, please type your <b>full name</b>:",
                                     )
-                                    if a_resp.status_code == 200:
-                                        transcript = await asyncio.to_thread(transcribe_audio_bytes, a_resp.content)
-                            if not transcript:
+                                continue
+
+                            # New-user onboarding: Step 1 (Name)
+                            if not cust and st["mode"] in ("idle", "ask_name"):
+                                if st["mode"] == "idle":
+                                    st["mode"] = "ask_name"
+                                    await send_telegram_message(
+                                        chat_id,
+                                        "🏪 <b>Welcome to Dukaan Saathi!</b> Please enter your <b>full name</b> first:",
+                                    )
+                                    continue
+                                clean_name = " ".join(text_input.split())
+                                if len(clean_name) < 2 or clean_name.isdigit():
+                                    await send_telegram_message(chat_id, "⚠️ Please enter a valid name:")
+                                    continue
+                                st["pending_name"] = clean_name.title()
+                                st["mode"] = "ask_phone"
                                 await send_telegram_message(
                                     chat_id,
-                                    "⚠️ Couldn't hear that clearly. Please try recording again or type your items.",
+                                    f"Thanks <b>{st['pending_name']}</b>! Now please send your <b>10-digit phone number</b> (or tap the button below):",
+                                    {
+                                        "keyboard": [[{"text": "📱 Share Phone Number", "request_contact": True}]],
+                                        "resize_keyboard": True,
+                                        "one_time_keyboard": True,
+                                    },
                                 )
                                 continue
-                        elif text_input:
-                            await _react_to_message(client, chat_id, msg_id, "👍")
-                            transcript = text_input
-                        else:
-                            continue
 
-                        st["mode"] = "ordering"
-                        notes = await _parse_items_to_cart(session, transcript, st["cart"])
-                        summary = "\n".join(notes)
-                        await send_telegram_message(
-                            chat_id,
-                            f"{summary}\n\n📦 <b>Your Cart:</b>\n{_format_cart_lines(st['cart'])}\n\n"
-                            f"Send more items or tap <b>Ready & Choose Payment</b> below:",
-                            _cart_keyboard(),
-                        )
+                            # New-user onboarding: Step 2 (Phone -> link existing or create new Customer)
+                            if not cust and st["mode"] == "ask_phone":
+                                raw_phone = (contact.get("phone_number") if contact else text_input) or ""
+                                digits = "".join(ch for ch in raw_phone if ch.isdigit())
+                                if len(digits) < 10:
+                                    await send_telegram_message(chat_id, "⚠️ Please enter a valid 10-digit phone number (e.g. <code>9876541234</code>):")
+                                    continue
+                                last10 = digits[-10:]
+                                norm_phone = f"+91{last10}"
+                                all_custs = (await session.execute(select(Customer))).scalars().all()
+                                existing = next(
+                                    (
+                                        c for c in all_custs
+                                        if c.telegram_id != "walkin_guest"
+                                        and "".join(ch for ch in (c.phone or "") if ch.isdigit()).endswith(last10)
+                                    ),
+                                    None,
+                                )
+                                if existing:
+                                    existing.telegram_id = chat_id
+                                    await session.commit()
+                                    cust = existing
+                                else:
+                                    cust = Customer(
+                                        telegram_id=chat_id,
+                                        name=st["pending_name"] or "Customer",
+                                        phone=norm_phone,
+                                        preferred_language="en",
+                                        credit_limit=Decimal("2000.00"),
+                                    )
+                                    session.add(cust)
+                                    await session.commit()
+                                    await session.refresh(cust)
+                                st["mode"] = "idle"
+                                await send_telegram_message(
+                                    chat_id,
+                                    f"✅ <b>Account linked for {cust.name}!</b>",
+                                    {"remove_keyboard": True},
+                                )
+                                await _send_main_menu(chat_id, cust, session)
+                                continue
+
+                            # Custom partial Khata repayment amount
+                            if cust and st["mode"] == "ask_khata_amount" and text_input:
+                                nums = re.findall(r"\d+(?:\.\d+)?", text_input)
+                                bal = float(await calculate_customer_balance(session, cust.id))
+                                if not nums:
+                                    await send_telegram_message(chat_id, "⚠️ Please enter a valid number (e.g. <code>200</code>):")
+                                    continue
+                                amt = float(nums[0])
+                                if amt <= 0 or amt > bal:
+                                    await send_telegram_message(
+                                        chat_id,
+                                        f"⚠️ Please enter an amount between ₹1 and ₹{bal:.0f}:",
+                                    )
+                                    continue
+                                st["mode"] = "idle"
+                                await _send_khata_upi_link(chat_id, cust, amt, st)
+                                continue
+
+                            # Friendly conversational messages (thanks / greetings) -> emoji reaction + warm reply
+                            lower_txt = re.sub(r"[^\w\s]", "", text_input.lower()).strip()
+                            if cust and lower_txt and not voice:
+                                if any(w in lower_txt for w in ("thank", "thanks", "thx", "shukriya", "dhanyavaad", "dhanyawad", "ty")):
+                                    await _react_to_message(client, chat_id, msg_id, "❤️")
+                                    await send_telegram_message(
+                                        chat_id,
+                                        f"You're welcome, <b>{cust.name}</b>! Let me know anytime you need groceries or Khata updates. 🙏",
+                                        _main_menu_keyboard(),
+                                    )
+                                    continue
+                                if lower_txt in ("hi", "hello", "hey", "hii", "hiii", "namaste", "namaskar", "good morning", "good evening"):
+                                    await _react_to_message(client, chat_id, msg_id, "🤝")
+                                    await _send_main_menu(chat_id, cust, session)
+                                    continue
+
+                            # Ordering via natural text OR voice note -> NVIDIA NIM understands intent & asks clarifying questions
+                            transcript = ""
+                            if voice:
+                                await _react_to_message(client, chat_id, msg_id, "👀")
+                                file_id = voice["file_id"]
+                                f_resp = await client.get(f"{TELEGRAM_API_BASE}/getFile?file_id={file_id}")
+                                if f_resp.status_code == 200:
+                                    file_path = f_resp.json().get("result", {}).get("file_path")
+                                    if file_path:
+                                        a_resp = await client.get(
+                                            f"https://api.telegram.org/file/bot{settings.TELEGRAM_BOT_TOKEN}/{file_path}"
+                                        )
+                                        if a_resp.status_code == 200:
+                                            transcript = await asyncio.to_thread(transcribe_audio_bytes, a_resp.content)
+                                if not transcript:
+                                    await send_telegram_message(
+                                        chat_id,
+                                        "⚠️ Couldn't hear that clearly. Please try recording again or type your items.",
+                                    )
+                                    continue
+                            elif text_input:
+                                await _react_to_message(client, chat_id, msg_id, "👍")
+                                transcript = text_input
+                            else:
+                                continue
+
+                            st["mode"] = "ordering"
+                            reply, ready_to_pay = await _llm_understand_telegram_order(session, transcript, st)
+
+                            if ready_to_pay and st["cart"]:
+                                st["mode"] = "idle"
+                                await send_telegram_message(
+                                    chat_id,
+                                    f"✅ <b>Your order is ready! You can collect it from the store.</b>\n\n"
+                                    f"{_format_cart_lines(st['cart'])}\n\n"
+                                    f"💳 <b>How would you like to pay?</b>",
+                                    _payment_keyboard(),
+                                )
+                            elif st["cart"]:
+                                await send_telegram_message(
+                                    chat_id,
+                                    f"{reply}\n\n📦 <b>Your Cart:</b>\n{_format_cart_lines(st['cart'])}",
+                                    _cart_keyboard(),
+                                )
+                            else:
+                                await send_telegram_message(chat_id, reply)
+                    except Exception as inner_err:
+                        print(f"Telegram update #{update.get('update_id')} error: {inner_err}", flush=True)
 
             except Exception as e:
                 print(f"Telegram polling error: {e}", flush=True)
