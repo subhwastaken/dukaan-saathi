@@ -175,6 +175,9 @@ async def _record_band_audit_trail(
     items: List[Dict[str, Any]],
     total: Decimal,
     payment_method: str,
+    customer_name: str = "Customer",
+    current_balance: float = 0.0,
+    credit_limit: float = 2000.0,
 ) -> None:
     """Logs the multi-agent negotiation trail onto the BAND bus (BAND + Lyzr + Finch)."""
     room_id = "dukaan-saathi-kirana-main"
@@ -220,21 +223,37 @@ async def _record_band_audit_trail(
     session.add_all([m1, m2, m3])
     await session.flush()
 
-    # Mirror the live agent-to-agent handoff into the real BAND Room (app.band.ai) without blocking checkout
+    # Mirror the live agent-to-agent handoff into the real BAND Room (app.band.ai) + async Lyzr risk audit (0ms voice latency)
     try:
         import asyncio
         from backend.agents.band_bus import post_to_band_room
+        from backend.agents.merchant_agent import audit_order_with_lyzr
 
         item_str = ", ".join(f"{i.get('qty', 1):g} {i.get('unit', '')} {i.get('name', '')}".strip() for i in items[:5])
         async def _mirror_band():
             await post_to_band_room(
                 sender_role="voice",
-                content=f"[ORDER #{order.id} PROPOSAL] {item_str} | Total ₹{float(total):.0f} | Payment: {payment_method.upper()}",
+                content=f"[ORDER #{order.id} PROPOSAL] {customer_name}: {item_str} | Total ₹{float(total):.0f} | Payment: {payment_method.upper()}",
                 mention_roles=["merchant"],
             )
+            lyzr_audit = await audit_order_with_lyzr(
+                customer_id=order.customer_id,
+                customer_name=customer_name,
+                current_balance=current_balance,
+                credit_limit=credit_limit,
+                order_total=float(total),
+                payment_method=payment_method,
+                items=items,
+            )
+            lyzr_suffix = ""
+            if isinstance(lyzr_audit, dict):
+                risk = str(lyzr_audit.get("risk_level") or "").upper()
+                note = str(lyzr_audit.get("merchant_note") or "").strip()
+                if risk or note:
+                    lyzr_suffix = f" | Lyzr Risk: {risk or 'OK'} — {note}" if note else f" | Lyzr Risk: {risk}"
             await post_to_band_room(
                 sender_role="merchant",
-                content=f"[ORDER #{order.id} APPROVED] Stock deducted & ledger recorded (₹{float(total):.0f}, {payment_method.upper()}).",
+                content=f"[ORDER #{order.id} APPROVED] Stock deducted & ledger recorded (₹{float(total):.0f}, {payment_method.upper()}).{lyzr_suffix}",
                 mention_roles=["voice", "owner"],
             )
         asyncio.create_task(_mirror_band())
@@ -325,7 +344,10 @@ async def settle_voice_order(
             notes=f"Voice Mode Khata Order #{order.id}",
         )
         await deduct_catalog_stock(session, normalized_items)
-        await _record_band_audit_trail(session, order, normalized_items, total, "udhaar")
+        await _record_band_audit_trail(
+            session, order, normalized_items, total, "udhaar",
+            customer_name=customer.name, current_balance=float(current_balance), credit_limit=float(credit_limit),
+        )
         await session.commit()
         new_balance = await calculate_customer_balance(session, customer.id)
         return True, {
@@ -352,7 +374,10 @@ async def settle_voice_order(
         session.add(order)
         await session.flush()
         await deduct_catalog_stock(session, normalized_items)
-        await _record_band_audit_trail(session, order, normalized_items, total, "cash")
+        await _record_band_audit_trail(
+            session, order, normalized_items, total, "cash",
+            customer_name=customer.name, current_balance=float(current_balance), credit_limit=float(credit_limit),
+        )
         await session.commit()
         new_balance = await calculate_customer_balance(session, customer.id)
         return True, {
@@ -384,7 +409,10 @@ async def settle_voice_order(
     session.add(order)
     await session.flush()
     await deduct_catalog_stock(session, normalized_items)
-    await _record_band_audit_trail(session, order, normalized_items, total, resolved_method)
+    await _record_band_audit_trail(
+        session, order, normalized_items, total, resolved_method,
+        customer_name=customer.name, current_balance=float(current_balance), credit_limit=float(credit_limit),
+    )
     await session.commit()
     new_balance = await calculate_customer_balance(session, customer.id)
     return True, {

@@ -66,7 +66,9 @@ class Settings(BaseSettings):
     BAND_MERCHANT_AGENT_ID: str = Field(default="")
     BAND_MERCHANT_AGENT_HANDLE: str = Field(default="")
     BAND_MERCHANT_AGENT_KEY: str = Field(default="")
+    LYZR_API_BASE: str = Field(default="https://agent-prod.studio.lyzr.ai")
     LYZR_API_KEY: str = Field(default="")
     LYZR_AGENT_ID: str = Field(default="")
+    LYZR_USER_ID: str = Field(default="subharupn@gmail.com")
 
 settings = Settings()
