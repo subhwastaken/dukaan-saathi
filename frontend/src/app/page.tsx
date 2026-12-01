@@ -1017,8 +1017,8 @@ export default function DukaanSaathiVoicePage() {
                   bloopColorLow={orbColors.low}
                   bloopColorMid={orbColors.mid}
                   bloopColorHigh={orbColors.high}
-                  watercolorStrength={0.5}
-                  watercolorAnimated={false}
+                  watercolorStrength={0.65}
+                  watercolorAnimated={true}
                   className="drop-shadow-[0_18px_42px_rgba(37,99,235,0.32)] hover:scale-105 transition-transform duration-300"
                 />
               </div>
@@ -1496,12 +1496,12 @@ export default function DukaanSaathiVoicePage() {
               Scan with your phone camera to order Kirana items or pay Khata on Telegram.
             </p>
 
-            <div className="flex justify-center py-1">
-              <div className="p-2 rounded-2xl bg-white border border-slate-200/80 shadow-xs">
+            <div className="flex justify-center py-2">
+              <div className="p-3 rounded-2xl bg-white border border-slate-200 shadow-xs">
                 <img
-                  src="/telegram-bot-qr.svg"
+                  src="/telegram-bot-qr.png"
                   alt="Scan to open @DukaanSaathi_Bot on Telegram"
-                  className="w-64 h-60 object-contain"
+                  className="w-52 h-52 object-contain"
                 />
               </div>
             </div>

@@ -34,6 +34,8 @@ export function OrbBloop({
   const startTime = useRef(0);
   const stateTrackingRef = useRef({ current: state, enteredAt: 0 });
   const audioAverageRef = useRef([0, 0, 0, 0]);
+  const smoothMicRef = useRef(0);
+  const smoothStateRef = useRef({ listen: 0, think: 0, speak: 0 });
   const cumulativeAudioRef = useRef([0, 0, 0, 0]);
   const lastTimeRef = useRef(0);
   const propsRef = useRef({
@@ -209,14 +211,45 @@ export function OrbBloop({
         }
         const dt = Math.min(now - lastTimeRef.current, 100) / 1000;
         lastTimeRef.current = now;
-        for (let i = 0; i < 4; i++) {
-          audioAverageRef.current[i] +=
-            (avg[i] - audioAverageRef.current[i]) * 0.55;
-          cumulativeAudioRef.current[i] +=
-            audioAverageRef.current[i] * (60 * dt) * 0.25;
-        }
         const p = propsRef.current;
         const activeState = p.state;
+
+        // If LiveKit WebRTC audio isn't routed into audioElement during speak, drive a silky cadence envelope
+        if (activeState === BloopState.speak && avg[0] < 0.02) {
+          const cadence =
+            0.22 +
+            0.14 * Math.sin(time * 5.2) +
+            0.09 * Math.sin(time * 8.7 + 1.1) +
+            0.06 * Math.cos(time * 3.1);
+          avg = [cadence, cadence * 0.85, cadence * 0.95, cadence * 0.75];
+          micLevel = cadence;
+        }
+
+        // ChatGPT-style perceptual sensitivity + asymmetric EMA (smooth attack, silky liquid release)
+        const boost = (v: number) => {
+          const gated = Math.max(0, v - 0.015);
+          return Math.min(1.0, Math.pow(gated * 2.1, 0.75));
+        };
+        const dtScale = Math.min(2.0, dt * 60);
+        const targetMic = boost(micLevel);
+        const micAlpha = (targetMic > smoothMicRef.current ? 0.18 : 0.065) * dtScale;
+        smoothMicRef.current += (targetMic - smoothMicRef.current) * Math.min(1, micAlpha);
+
+        for (let i = 0; i < 4; i++) {
+          const target = boost(avg[i]);
+          const alpha = (target > audioAverageRef.current[i] ? 0.18 : 0.065) * dtScale;
+          audioAverageRef.current[i] +=
+            (target - audioAverageRef.current[i]) * Math.min(1, alpha);
+          cumulativeAudioRef.current[i] +=
+            audioAverageRef.current[i] * dtScale * 0.16;
+        }
+
+        // Smoothly cross-fade shader state weights so idle <-> listen <-> speak never snaps
+        const stateAlpha = Math.min(1, 0.08 * dtScale);
+        smoothStateRef.current.listen += ((activeState === BloopState.listen ? 1 : 0) - smoothStateRef.current.listen) * stateAlpha;
+        smoothStateRef.current.think += ((activeState === BloopState.think ? 1 : 0) - smoothStateRef.current.think) * stateAlpha;
+        smoothStateRef.current.speak += ((activeState === BloopState.speak ? 1 : 0) - smoothStateRef.current.speak) * stateAlpha;
+
         if (stateTrackingRef.current.current !== activeState) {
           stateTrackingRef.current.current = activeState;
           stateTrackingRef.current.enteredAt = time;
@@ -226,12 +259,12 @@ export function OrbBloop({
         fx.set({
           ubo: {
             time,
-            micLevel,
-            stateListen: activeState === BloopState.listen ? 1 : 0,
+            micLevel: smoothMicRef.current,
+            stateListen: smoothStateRef.current.listen,
             listenTimestamp: activeState === BloopState.listen ? enteredAt : 0,
-            stateThink: activeState === BloopState.think ? 1 : 0,
+            stateThink: smoothStateRef.current.think,
             thinkTimestamp: activeState === BloopState.think ? enteredAt : 0,
-            stateSpeak: activeState === BloopState.speak ? 1 : 0,
+            stateSpeak: smoothStateRef.current.speak,
             speakTimestamp: activeState === BloopState.speak ? enteredAt : 0,
             avgMag: audioAverageRef.current,
             cumulativeAudio: cumulativeAudioRef.current,
@@ -240,7 +273,7 @@ export function OrbBloop({
               canvasRef.current?.height || size,
             ],
             watercolorStrength: gate.state.lowPower ? 0 : p.watercolorStrength,
-            watercolorAnimated: 0,
+            watercolorAnimated: p.watercolorAnimated ? 1 : 0,
             bloopColorMain: [...p.bloopColorMain, 1],
             bloopColorLow: [...p.bloopColorLow, 1],
             bloopColorMid: [...p.bloopColorMid, 1],
