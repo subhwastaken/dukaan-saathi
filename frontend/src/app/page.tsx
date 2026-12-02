@@ -734,12 +734,6 @@ export default function DukaanSaathiVoicePage() {
           {/* Brand + LiveKit Badge + Telegram Bot */}
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/85 border border-indigo-100/90 shadow-xs">
-              <span
-                className={`h-2.5 w-2.5 rounded-full shrink-0 ${isLiveKitConnected
-                  ? "bg-emerald-500 animate-pulse shadow-[0_0_8px_rgba(16,185,129,0.65)]"
-                  : "bg-[#4F46E5] animate-pulse"
-                  }`}
-              />
               <img
                 src="/dukaan-saathi-dp.png"
                 alt="Dukaan Saathi"
@@ -1181,15 +1175,13 @@ export default function DukaanSaathiVoicePage() {
               </span>
             </div>
 
-            {/* Crafted Anatomy-Asset Isometric Counter Terminal */}
+            {/* Raju's Live Counter Banner */}
             <div className="glass-sheen hover-lift mt-3.5 p-3 rounded-2xl bg-gradient-to-br from-white/90 via-indigo-50/40 to-sky-50/60 border border-indigo-100/90 flex items-center gap-3.5 shadow-xs shrink-0">
-              <div className="w-18 h-18 shrink-0 rounded-xl bg-[#FAFBFD] p-1 border border-slate-200/80 shadow-xs flex items-center justify-center">
-                <img
-                  src="/assets/kirana-soundbox.svg"
-                  alt="Kirana Voice Soundbox and Khata Ledger"
-                  className="w-full h-full object-contain rounded-lg"
-                />
-              </div>
+              <img
+                src="/dukaan-saathi-dp.png"
+                alt="Raju — Dukaan Saathi Shopkeeper"
+                className="w-16 h-16 shrink-0 rounded-2xl object-cover select-none pointer-events-none"
+              />
               <div className="min-w-0 space-y-1">
                 <div className="flex items-center gap-1.5">
                   <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
