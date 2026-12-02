@@ -55,5 +55,12 @@ async def get_db():
 
 async def init_db():
     """Create all tables."""
+    from sqlalchemy import text
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        if "sqlite" in db_url:
+            cols = (await conn.execute(text("PRAGMA table_info(orders)"))).fetchall()
+            if not any(c[1] == "is_collected" for c in cols):
+                await conn.execute(text("ALTER TABLE orders ADD COLUMN is_collected BOOLEAN NOT NULL DEFAULT 0"))
+        else:
+            await conn.execute(text("ALTER TABLE orders ADD COLUMN IF NOT EXISTS is_collected BOOLEAN NOT NULL DEFAULT FALSE"))

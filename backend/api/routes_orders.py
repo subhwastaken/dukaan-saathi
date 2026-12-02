@@ -49,7 +49,7 @@ async def list_orders(
     limit: int = Query(20),
     session: AsyncSession = Depends(get_db)
 ):
-    stmt = select(Order).order_by(desc(Order.created_at)).limit(limit)
+    stmt = select(Order).order_by(Order.is_collected.asc(), desc(Order.created_at)).limit(limit)
     if status:
         stmt = stmt.where(Order.status == status)
     res = await session.execute(stmt)
@@ -95,6 +95,7 @@ async def list_orders(
             "upfront_razorpay_amount": float(o.upfront_razorpay_amount),
             "payment_method": o.payment_method,
             "status": o.status,
+            "is_collected": bool(o.is_collected),
             "razorpay_payment_link_url": o.razorpay_payment_link_url,
             "band_negotiation_history": band_by_order.get(o.id, []),
             "created_at": o.created_at.isoformat() if o.created_at else None,
@@ -128,6 +129,7 @@ async def get_order_detail(order_id: int, session: AsyncSession = Depends(get_db
         "upfront_razorpay_amount": float(order.upfront_razorpay_amount),
         "payment_method": order.payment_method,
         "status": order.status,
+        "is_collected": bool(order.is_collected),
         "razorpay_payment_link_url": order.razorpay_payment_link_url,
         "band_negotiation_history": band_history,
         "created_at": order.created_at.isoformat() if order.created_at else None
@@ -304,6 +306,19 @@ async def reject_order(order_id: int, reason: Optional[str] = None, session: Asy
     await session.commit()
     await event_manager.broadcast("order_updated", {"order_id": order.id, "status": "rejected"})
     return {"status": "success", "order_id": order.id, "reason": reason or "Vendor rejected"}
+
+@router.post("/{order_id}/collect", dependencies=[Depends(require_merchant_auth)])
+async def toggle_order_collected(order_id: int, collected: bool = True, session: AsyncSession = Depends(get_db)):
+    """Mark an order as handed over (done) or uncollected."""
+    res = await session.execute(select(Order).where(Order.id == order_id))
+    order = res.scalar_one_or_none()
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+
+    order.is_collected = collected
+    await session.commit()
+    await event_manager.broadcast("order_updated", {"order_id": order.id, "is_collected": order.is_collected})
+    return {"status": "success", "order_id": order.id, "is_collected": order.is_collected}
 
 @router.post("/{order_id}/simulate-razorpay-paid", dependencies=[Depends(require_merchant_auth)])
 async def simulate_razorpay_paid(order_id: int, session: AsyncSession = Depends(get_db)):

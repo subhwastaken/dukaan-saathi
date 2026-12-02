@@ -522,6 +522,8 @@ export default function DukaanSaathiVoicePage() {
             const mode: "upi" | "card" =
               msg.payment_mode === "card" ? "card" : "upi";
             openRazorpayCheckout(msg.razorpay_link || null, mode);
+          } else if (msg.type === "open_telegram_qr") {
+            setIsTelegramQrOpen(true);
           }
         } catch { }
       });

@@ -62,6 +62,7 @@ class Order(Base):
     razorpay_payment_link_id = Column(String(100), nullable=True)
     razorpay_payment_link_url = Column(String(500), nullable=True)
     band_room_id = Column(String(100), nullable=True)
+    is_collected = Column(Boolean, nullable=False, default=False)
     created_at = Column(DateTime(timezone=True), default=utcnow)
     updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 

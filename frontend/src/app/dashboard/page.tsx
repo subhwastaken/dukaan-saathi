@@ -41,6 +41,7 @@ interface Order {
   upfront_razorpay_amount: number;
   payment_method: string;
   status: string;
+  is_collected?: boolean;
   created_at: string;
 }
 
@@ -237,6 +238,20 @@ export default function VendorDashboard() {
       fetchData();
     } catch {
       console.error("Error rejecting order");
+    }
+  };
+
+  const handleToggleCollected = async (orderId: number, collected: boolean) => {
+    try {
+      const res = await fetch(
+        `${BACKEND_URL}/api/orders/${orderId}/collect?collected=${collected}`,
+        { method: "POST" }
+      );
+      if (res.ok) {
+        fetchData();
+      }
+    } catch {
+      console.error("Error updating order collection status");
     }
   };
 
@@ -642,6 +657,8 @@ export default function VendorDashboard() {
                       key={o.id}
                       onClick={() => setSelectedOrder(o)}
                       className={`p-4 rounded-2xl border cursor-pointer transition-all backdrop-blur-md ${
+                        o.is_collected ? "opacity-65 " : ""
+                      }${
                         selectedOrder?.id === o.id
                           ? "border-indigo-400/80 bg-white/95 shadow-[0_12px_32px_-10px_rgba(79,70,229,0.18)] ring-1 ring-indigo-500/15"
                           : "border-white/90 bg-white/70 hover:bg-white/90 hover:border-indigo-200/80 shadow-[0_8px_24px_-12px_rgba(30,32,51,0.07)]"
@@ -658,11 +675,22 @@ export default function VendorDashboard() {
                             {payBadge.label}
                           </span>
                         </div>
-                        <span
-                          className={`text-[10px] font-semibold px-2.5 py-0.5 rounded-full ${statusBadge.className}`}
-                        >
-                          {statusBadge.label}
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                              o.is_collected
+                                ? "bg-emerald-500/10 text-[#059669] border border-emerald-500/25"
+                                : "bg-amber-500/10 text-amber-700 border border-amber-500/25"
+                            }`}
+                          >
+                            {o.is_collected ? "Done" : "Not Collected"}
+                          </span>
+                          <span
+                            className={`text-[10px] font-semibold px-2.5 py-0.5 rounded-full ${statusBadge.className}`}
+                          >
+                            {statusBadge.label}
+                          </span>
+                        </div>
                       </div>
 
                       <div className="text-xs text-slate-600 mb-2.5 truncate">
@@ -723,26 +751,46 @@ export default function VendorDashboard() {
                       </p>
                     </div>
 
-                    {/* 1-Tap Approve/Reject ONLY when awaiting approval */}
-                    {selectedOrder.status === "awaiting_approval" && (
-                      <div className="flex items-center space-x-2">
+                    <div className="flex items-center space-x-2">
+                      {/* 1-Tap Approve/Reject ONLY when awaiting approval */}
+                      {selectedOrder.status === "awaiting_approval" && (
+                        <>
+                          <ShinyButton
+                            variant="emerald"
+                            size="sm"
+                            onClick={() => handleApprove(selectedOrder.id)}
+                          >
+                            <Check className="w-3.5 h-3.5 text-emerald-300" />
+                            <span>Approve</span>
+                          </ShinyButton>
+                          <button
+                            onClick={() => handleReject(selectedOrder.id)}
+                            className="px-4 py-2 bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-600 border border-slate-200 hover:border-rose-200 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer"
+                          >
+                            <X className="w-4 h-4" />
+                            Reject
+                          </button>
+                        </>
+                      )}
+                      {selectedOrder.is_collected ? (
+                        <button
+                          onClick={() => handleToggleCollected(selectedOrder.id, false)}
+                          className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition-colors cursor-pointer"
+                          title="Click to mark as not yet collected"
+                        >
+                          ✓ Done (Handed Over)
+                        </button>
+                      ) : (
                         <ShinyButton
                           variant="emerald"
                           size="sm"
-                          onClick={() => handleApprove(selectedOrder.id)}
+                          onClick={() => handleToggleCollected(selectedOrder.id, true)}
                         >
                           <Check className="w-3.5 h-3.5 text-emerald-300" />
-                          <span>Approve</span>
+                          <span>Done</span>
                         </ShinyButton>
-                        <button
-                          onClick={() => handleReject(selectedOrder.id)}
-                          className="px-4 py-2 bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-600 border border-slate-200 hover:border-rose-200 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer"
-                        >
-                          <X className="w-4 h-4" />
-                          Reject
-                        </button>
-                      </div>
-                    )}
+                      )}
+                    </div>
                   </div>
 
                   {/* Order Note */}

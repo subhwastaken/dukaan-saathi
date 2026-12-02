@@ -141,15 +141,19 @@ async def _react_to_message(client: httpx.AsyncClient, chat_id: str, message_id:
         pass
 
 
+def _ogg_to_wav_bytes(audio_bytes: bytes) -> bytes:
+    seg = AudioSegment.from_file(io.BytesIO(audio_bytes)).set_frame_rate(16000).set_channels(1)
+    wav_fp = io.BytesIO()
+    seg.export(wav_fp, format="wav")
+    return wav_fp.getvalue()
+
+
 def transcribe_audio_bytes(audio_bytes: bytes) -> str:
-    """Converts Telegram voice note (OGG/OPUS) to WAV and transcribes in English/Hindi."""
+    """Converts Telegram voice note (OGG/OPUS) to WAV and transcribes via Google SR fallback."""
     try:
-        seg = AudioSegment.from_file(io.BytesIO(audio_bytes))
-        wav_fp = io.BytesIO()
-        seg.export(wav_fp, format="wav")
-        wav_fp.seek(0)
+        wav_bytes = _ogg_to_wav_bytes(audio_bytes)
         r = sr.Recognizer()
-        with sr.AudioFile(wav_fp) as source:
+        with sr.AudioFile(io.BytesIO(wav_bytes)) as source:
             audio_data = r.record(source)
         try:
             return r.recognize_google(audio_data, language="en-IN")
@@ -158,6 +162,30 @@ def transcribe_audio_bytes(audio_bytes: bytes) -> str:
     except Exception as e:
         print(f"Transcription error: {e}")
         return ""
+
+
+async def _transcribe_telegram_voice(audio_bytes: bytes) -> str:
+    """Uses Sarvam Saaras v3 (codemix) when USE_SARVAM=true, falling back to Google SR."""
+    api_key = (settings.SARVAM_API_KEY or "").strip()
+    if settings.USE_SARVAM and api_key:
+        try:
+            from backend.voice.tts_engine import get_sarvam_client
+            wav_bytes = await asyncio.to_thread(_ogg_to_wav_bytes, audio_bytes)
+            client = get_sarvam_client()
+            resp = await client.post(
+                "https://api.sarvam.ai/speech-to-text",
+                headers={"api-subscription-key": api_key},
+                files={"file": ("voice.wav", wav_bytes, "audio/wav")},
+                data={"model": "saaras:v3", "language_code": "unknown", "mode": "codemix"},
+                timeout=10.0,
+            )
+            if resp.status_code == 200:
+                tx = (resp.json().get("transcript") or "").strip()
+                if tx:
+                    return tx
+        except Exception as e:
+            print(f"Telegram Sarvam STT fallback: {e}", flush=True)
+    return await asyncio.to_thread(transcribe_audio_bytes, audio_bytes)
 
 
 async def send_vendor_approval_card(
@@ -240,7 +268,9 @@ async def _llm_understand_telegram_order(
         '"set_qty": [{"name": "EXACT_IN_STOCK_NAME", "qty": 2.0}], "remove": ["EXACT_IN_STOCK_NAME"], "ready_to_pay": false}\n'
         "Rules:\n"
         "1. Understand natural speech & Indian food names (doodh=Amul Taaza Toned Milk (1 Litre), aata=Aashirvaad Shudh Chakki Atta, "
-        "chini=Madhur Pure Sugar, sarson tel/mustard oil=Fortune Kachi Ghani Mustard Oil, 500g/500ml/aadha/half=0.5, 250g/paav=0.25, 100g=0.1).\n"
+        "chini=Madhur Pure Sugar, sarson tel/mustard oil=Fortune Kachi Ghani Mustard Oil, "
+        "50g=0.05, 100g/sau gram=0.1, 200g=0.2, 250g/paav/dhaiso=0.25, 500g/500ml/aadha/half=0.5, "
+        "750g/pauna/paune/पौना/पौने=0.75, sawa/सवा=1.25, dedh=1.5, dhai=2.5, sadhe N=N+0.5).\n"
         "2. If ONLY ONE in-stock item matches an order request, add it immediately in 'add'.\n"
         "3. If AMBIGUOUS (e.g. 'tel' when 3 oils exist, or missing quantity for loose items), do NOT guess — leave 'add' empty and ask ONE short clarifying question.\n"
         "4. If OUT OF STOCK, leave 'add' empty, say it's out of stock, and suggest ONE in-stock alternative.\n"
@@ -255,14 +285,17 @@ async def _llm_understand_telegram_order(
     messages.append({"role": "user", "content": user_text})
 
     parsed: Optional[Dict[str, Any]] = None
-    for client in _get_nim_clients():
-        for model_id in (settings.NVIDIA_MODEL, "nvidia/nemotron-3-ultra-550b-a55b"):
+    clients = _get_nim_clients()
+    for model_id in (settings.NVIDIA_MODEL, "nvidia/nemotron-3-ultra-550b-a55b"):
+        for client in clients:
             try:
                 resp = await client.chat.completions.create(
                     model=model_id,
                     messages=messages,
                     temperature=0.15,
-                    max_tokens=260,
+                    max_tokens=400,
+                    timeout=12.0,
+                    response_format={"type": "json_object"},
                     extra_body={"chat_template_kwargs": {"enable_thinking": False}},
                 )
                 raw = (resp.choices[0].message.content or "").strip()
@@ -270,6 +303,7 @@ async def _llm_understand_telegram_order(
                 if m:
                     parsed = json.loads(m.group(0))
                     break
+                print(f"Telegram NIM non-JSON ({model_id}): {raw[:120]}", flush=True)
             except Exception as e:
                 print(f"Telegram NIM parse fallback ({model_id}): {e}", flush=True)
         if parsed:
@@ -344,7 +378,7 @@ async def _find_customer_by_chat(session, chat_id: str) -> Optional[Customer]:
     ).scalar_one_or_none()
 
 
-async def _send_main_menu(chat_id: str, cust: Customer, session) -> None:
+async def _send_main_menu(chat_id: str, cust: Customer, session, auto_send_qr: bool = False) -> None:
     bal = float(await calculate_customer_balance(session, cust.id))
     text = (
         f"🏪 <b>Welcome back, {cust.name}! (Dukaan Saathi)</b>\n"
@@ -352,6 +386,8 @@ async def _send_main_menu(chat_id: str, cust: Customer, session) -> None:
         f"What would you like to do today?"
     )
     await send_telegram_message(chat_id, text, _main_menu_keyboard())
+    if auto_send_qr and bal > 0:
+        await send_khata_payment_reminder(session, cust)
 
 
 async def _handle_callback(client: httpx.AsyncClient, cb: Dict[str, Any]) -> None:
@@ -433,7 +469,7 @@ async def _handle_callback(client: httpx.AsyncClient, cb: Dict[str, Any]) -> Non
             await send_telegram_message(
                 chat_id,
                 f"💵 <b>Okay bhaiya, please pay ₹{info['total']:.0f} cash at the counter when you come to collect your items!</b> 🙏\n"
-                f"🧾 Order #{info['order_id']} is confirmed.",
+                f"🧾 <b>Order #{info['order_id']}</b> — show this ID at the counter to collect your order.",
                 _main_menu_keyboard(),
             )
             return
@@ -463,8 +499,8 @@ async def _handle_callback(client: httpx.AsyncClient, cb: Dict[str, Any]) -> Non
             await send_telegram_message(
                 chat_id,
                 f"📒 <b>₹{info['total']:.0f} has been added to your Khata!</b>\n"
-                f"🧾 Order #{info['order_id']} | New Khata Balance: <b>₹{info['new_balance']:.0f}</b>\n"
-                f"Your order is ready — drop by the store to collect it! 🙏",
+                f"🧾 <b>Order #{info['order_id']}</b> | New Khata Balance: <b>₹{info['new_balance']:.0f}</b>\n"
+                f"Show this Order ID at the store to collect your items! 🙏",
                 _main_menu_keyboard(),
             )
             return
@@ -517,7 +553,7 @@ async def _handle_callback(client: httpx.AsyncClient, cb: Dict[str, Any]) -> Non
                 await send_telegram_message(
                     chat_id,
                     f"✅ <b>₹{info['total']:.0f} UPI payment received!</b>\n"
-                    f"🧾 Order #{info['order_id']} is confirmed — drop by the store to collect your items! 🙏",
+                    f"🧾 <b>Order #{info['order_id']}</b> — show this ID at the store to collect your items! 🙏",
                     _main_menu_keyboard(),
                 )
             return
@@ -733,7 +769,7 @@ async def run_telegram_polling():
                             if text_input.startswith(("/start", "/menu")):
                                 if cust:
                                     st["mode"] = "idle"
-                                    await _send_main_menu(chat_id, cust, session)
+                                    await _send_main_menu(chat_id, cust, session, auto_send_qr=text_input.startswith("/start"))
                                 else:
                                     st["mode"] = "ask_name"
                                     await send_telegram_message(
@@ -808,7 +844,7 @@ async def run_telegram_polling():
                                     f"✅ <b>Account linked for {cust.name}!</b>",
                                     {"remove_keyboard": True},
                                 )
-                                await _send_main_menu(chat_id, cust, session)
+                                await _send_main_menu(chat_id, cust, session, auto_send_qr=bool(existing))
                                 continue
 
                             # Custom partial Khata repayment amount
@@ -842,7 +878,7 @@ async def run_telegram_polling():
                                     continue
                                 if lower_txt in ("hi", "hello", "hey", "hii", "hiii", "namaste", "namaskar", "good morning", "good evening"):
                                     await _react_to_message(client, chat_id, msg_id, "🤝")
-                                    await _send_main_menu(chat_id, cust, session)
+                                    await _send_main_menu(chat_id, cust, session, auto_send_qr=True)
                                     continue
 
                             # Ordering via natural text OR voice note -> NVIDIA NIM understands intent & asks clarifying questions
@@ -858,7 +894,7 @@ async def run_telegram_polling():
                                             f"https://api.telegram.org/file/bot{settings.TELEGRAM_BOT_TOKEN}/{file_path}"
                                         )
                                         if a_resp.status_code == 200:
-                                            transcript = await asyncio.to_thread(transcribe_audio_bytes, a_resp.content)
+                                            transcript = await _transcribe_telegram_voice(a_resp.content)
                                 if not transcript:
                                     await send_telegram_message(
                                         chat_id,
