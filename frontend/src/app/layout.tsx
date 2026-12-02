@@ -16,7 +16,7 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "Dukaan Saathi (दुकान साथी) — Voice Kirana Co-Pilot",
   description:
-    "Autonomous Indic voice ordering, multi-agent credit negotiation, and deterministic Khata ledger for Indian Kiranas. Built for Diwali Festiverse 2026.",
+    "Autonomous Indic voice ordering, Telegram bot, and deterministic Bahi-Khata ledger for neighborhood Indian kirana stores.",
 };
 
 export default function RootLayout({
