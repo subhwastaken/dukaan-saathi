@@ -743,7 +743,7 @@ export default function DukaanSaathiVoicePage() {
               <img
                 src="/dukaan-saathi-dp.png"
                 alt="Dukaan Saathi"
-                className="w-7 h-7 rounded-full object-cover shrink-0"
+                className="w-7 h-7 rounded-lg object-cover shrink-0"
               />
               <span className="text-sm font-extrabold tracking-tight text-[#13121E]">
                 Dukaan Saathi
@@ -1491,7 +1491,7 @@ export default function DukaanSaathiVoicePage() {
                 <img
                   src="/dukaan-saathi-dp.png"
                   alt="Dukaan Saathi Bot"
-                  className="w-7 h-7 rounded-full object-cover shrink-0"
+                  className="w-7 h-7 rounded-lg object-cover shrink-0"
                 />
                 <span>@DukaanSaathi_Bot</span>
               </div>

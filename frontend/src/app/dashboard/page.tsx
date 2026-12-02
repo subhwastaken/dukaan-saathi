@@ -468,7 +468,7 @@ export default function VendorDashboard() {
             <img
               src="/dukaan-saathi-dp.png"
               alt="Dukaan Saathi"
-              className="w-9 h-9 rounded-full object-cover shrink-0 shadow-xs"
+              className="w-9 h-9 rounded-xl object-cover shrink-0 shadow-xs"
             />
             <div>
               <div className="flex items-center gap-2">
