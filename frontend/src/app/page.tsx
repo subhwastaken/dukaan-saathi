@@ -740,6 +740,11 @@ export default function DukaanSaathiVoicePage() {
                   : "bg-[#4F46E5] animate-pulse"
                   }`}
               />
+              <img
+                src="/dukaan-saathi-dp.png"
+                alt="Dukaan Saathi"
+                className="w-7 h-7 rounded-full object-cover shrink-0"
+              />
               <span className="text-sm font-extrabold tracking-tight text-[#13121E]">
                 Dukaan Saathi
               </span>
@@ -1483,7 +1488,11 @@ export default function DukaanSaathiVoicePage() {
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-sm font-semibold text-[#13121E]">
-                <PaperPlaneTilt weight="duotone" className="w-4 h-4 text-[#2563EB]" />
+                <img
+                  src="/dukaan-saathi-dp.png"
+                  alt="Dukaan Saathi Bot"
+                  className="w-7 h-7 rounded-full object-cover shrink-0"
+                />
                 <span>@DukaanSaathi_Bot</span>
               </div>
               <button

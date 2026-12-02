@@ -465,6 +465,11 @@ export default function VendorDashboard() {
             >
               <ArrowLeft className="w-4 h-4" />
             </Link>
+            <img
+              src="/dukaan-saathi-dp.png"
+              alt="Dukaan Saathi"
+              className="w-9 h-9 rounded-full object-cover shrink-0 shadow-xs"
+            />
             <div>
               <div className="flex items-center gap-2">
                 <span className="font-bold text-[#13121E] text-base tracking-tight">
