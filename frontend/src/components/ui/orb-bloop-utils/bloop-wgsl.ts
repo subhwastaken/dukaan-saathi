@@ -60,7 +60,7 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
 
   // Keep outer sphere shape strictly constant; gentle, silky cloud reactivity inside
   let audioBoost = clamp(ubo.micLevel * 0.42 + ubo.avgMag.x * 0.28, 0.0, 0.72);
-  let radius = 0.88;
+  let radius = 0.80 + clamp(ubo.micLevel, 0.0, 1.0) * 0.11 * (ubo.stateListen + ubo.stateSpeak);
 
   // Crisp anti-aliased fixed circle mask
   let circleMask = 1.0 - smoothstep(radius - 0.018, radius + 0.005, dist);
@@ -69,15 +69,15 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
   }
 
   // Smooth domain-warped watercolor cloud flow inside the fixed sphere
-  let speed = 0.26 + ubo.stateListen * 0.20 + ubo.stateSpeak * 0.34 + ubo.stateThink * 0.22;
-  let t = ubo.time * speed + ubo.cumulativeAudio.x * 0.12;
+  let speed = 0.26 + ubo.stateListen * 0.08 + ubo.stateSpeak * 0.10 + ubo.stateThink * 0.12;
+  let t = ubo.time * speed + ubo.cumulativeAudio.x * (0.04 + ubo.stateListen * 0.30);
 
   let q = vec2<f32>(
     fbm(p * 1.6 + vec2<f32>(t * 0.38, -t * 0.28)),
     fbm(p * 1.6 + vec2<f32>(-t * 0.32 + 5.2, t * 0.36 + 1.3))
   );
 
-  let warpAmt = 0.68 + ubo.watercolorStrength * 0.45 + audioBoost * 0.38;
+  let warpAmt = 0.68 + ubo.watercolorStrength * 0.45 + audioBoost * (0.38 + ubo.stateListen * 0.5);
   let cloud = fbm(p * 1.85 + q * warpAmt + vec2<f32>(0.0, -t * 0.46));
   let plume = fbm(p * 2.45 - q * (0.46 + audioBoost * 0.16) + vec2<f32>(t * 0.18, -t * 0.54));
 

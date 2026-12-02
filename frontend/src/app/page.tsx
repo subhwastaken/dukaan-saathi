@@ -145,6 +145,7 @@ export default function DukaanSaathiVoicePage() {
   // Refs
   const roomRef = useRef<Room | null>(null);
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
+  const [micStream, setMicStream] = useState<MediaStream | null>(null);
   const cartRef = useRef<CartItem[]>(cart);
   cartRef.current = cart;
   const langRef = useRef(selectedLanguage);
@@ -527,6 +528,7 @@ export default function DukaanSaathiVoicePage() {
 
       room.on(RoomEvent.Disconnected, () => {
         setIsLiveKitConnected(false);
+        setMicStream(null);
         setVoiceState("idle");
         setTaskLabel("Thinking");
         roomRef.current = null;
@@ -534,6 +536,8 @@ export default function DukaanSaathiVoicePage() {
 
       await room.connect(url, token);
       await room.localParticipant.setMicrophoneEnabled(true);
+      const micTrack = room.localParticipant.getTrackPublication(Track.Source.Microphone)?.track?.mediaStreamTrack;
+      if (micTrack) setMicStream(new MediaStream([micTrack]));
       roomRef.current = room;
       setIsLiveKitConnected(true);
       // Stay in "Connecting" state until the prewarmed voice agent joins and sends `agent_ready`
@@ -1013,6 +1017,7 @@ export default function DukaanSaathiVoicePage() {
                         : "ambient"
                   }
                   audioElement={audioPlayerRef}
+                  micStream={micStream}
                   bloopColorMain={orbColors.main}
                   bloopColorLow={orbColors.low}
                   bloopColorMid={orbColors.mid}

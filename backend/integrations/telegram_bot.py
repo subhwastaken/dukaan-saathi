@@ -205,18 +205,20 @@ async def _llm_understand_telegram_order(
     session,
     user_text: str,
     st: Dict[str, Any],
-) -> tuple[str, bool]:
+    customer_name: str = "Customer",
+    khata_balance: float = 0.0,
+) -> tuple[str, bool, bool]:
     """
-    Uses NVIDIA NIM (Nemotron) with live Neon inventory + chat history to understand natural human
-    English/Hindi/Hinglish orders, update the cart, or ask ONE clarifying question when ambiguous.
-    Returns (reply_text, ready_to_pay).
+    Uses NVIDIA NIM (Nemotron) with live Neon inventory + prices + Khata balance + chat history
+    to handle ANY natural Kirana conversation (orders, questions, prices, stock, small talk, off-topic).
+    Returns (reply_text, ready_to_pay, cart_changed).
     """
     cat_rows = (await session.execute(select(CatalogItem))).scalars().all()
     in_stock = [c for c in cat_rows if float(c.stock_qty) > 0]
     out_stock = [c for c in cat_rows if float(c.stock_qty) <= 0]
     by_name_lower = {c.name.lower(): c for c in in_stock}
 
-    inv_list = ", ".join(f"{c.name} ({c.unit})" for c in in_stock)
+    inv_list = ", ".join(f"{c.name} (₹{float(c.unit_price):.0f}/{c.unit})" for c in in_stock)
     oos_list = ", ".join(c.name for c in out_stock) or "none"
     cart: List[Dict[str, Any]] = st["cart"]
     cart_str = (
@@ -226,10 +228,11 @@ async def _llm_understand_telegram_order(
     )
 
     system_prompt = (
-        "You are Dukaan Saathi's friendly Kirana store assistant on Telegram. "
-        "Customers send natural spoken voice transcripts or text in English, Hindi, or Hinglish "
-        "(e.g., 'bhaiya 1l doodh dena', 'ek kilo aata aur aadha kilo chini', '1 litre tel').\n"
-        f"IN-STOCK INVENTORY (exact names & units): {inv_list}\n"
+        f"You are Raju, Dukaan Saathi's warm, smart neighborhood kirana shopkeeper on Telegram talking to {customer_name}. "
+        f"Their current Khata due balance is ₹{khata_balance:.0f}.\n"
+        "Customers may send natural voice transcripts or text in English, Hindi, or Hinglish — orders, price/stock questions, "
+        "cooking/recipe help, Khata balance questions, small talk, or even off-topic jokes.\n"
+        f"IN-STOCK INVENTORY (exact names, prices & units): {inv_list}\n"
         f"OUT OF STOCK: {oos_list}\n"
         f"CURRENT CART: {cart_str}\n\n"
         "Return STRICT JSON ONLY (no markdown, no extra text):\n"
@@ -238,12 +241,12 @@ async def _llm_understand_telegram_order(
         "Rules:\n"
         "1. Understand natural speech & Indian food names (doodh=Amul Taaza Toned Milk (1 Litre), aata=Aashirvaad Shudh Chakki Atta, "
         "chini=Madhur Pure Sugar, sarson tel/mustard oil=Fortune Kachi Ghani Mustard Oil, 500g/500ml/aadha/half=0.5, 250g/paav=0.25, 100g=0.1).\n"
-        "2. If ONLY ONE in-stock item matches (e.g. doodh, atta, sugar, salt), add it immediately in 'add'.\n"
-        "3. If AMBIGUOUS (e.g. 'tel' when 3 oils exist, or 'dal' when multiple dals exist, or unclear quantity for loose item), "
-        "do NOT guess — leave 'add' empty and ask ONE short clarifying question in 'reply' listing at most 3 options.\n"
-        "4. If the requested item is OUT OF STOCK, leave 'add' empty, say it's out of stock in 'reply', and suggest ONE in-stock alternative.\n"
-        "5. If the user says they are done / checkout / bill / pay now, set ready_to_pay=true.\n"
-        "6. Always reply in clean, warm, simple English."
+        "2. If ONLY ONE in-stock item matches an order request, add it immediately in 'add'.\n"
+        "3. If AMBIGUOUS (e.g. 'tel' when 3 oils exist, or missing quantity for loose items), do NOT guess — leave 'add' empty and ask ONE short clarifying question.\n"
+        "4. If OUT OF STOCK, leave 'add' empty, say it's out of stock, and suggest ONE in-stock alternative.\n"
+        "5. If the customer asks a question (price, stock, Khata balance, cooking ideas, small talk, or non-grocery joke like iPhone), answer warmly and accurately from the inventory/balance above with empty 'add'. Never invent prices or items.\n"
+        "6. If the user says they are done / checkout / bill / pay now, set ready_to_pay=true.\n"
+        "7. Always reply in clean, friendly, concise English."
     )
 
     messages: List[Dict[str, str]] = [{"role": "system", "content": system_prompt}]
@@ -273,7 +276,9 @@ async def _llm_understand_telegram_order(
             break
 
     if not parsed:
-        return "Sorry, I didn't catch that clearly — could you say which item and quantity you'd like?", False
+        return "Sorry, I didn't catch that clearly — could you say which item and quantity you'd like?", False, False
+
+    before_snapshot = json.dumps(cart, sort_keys=True)
 
     def _resolve_item(raw_name: str) -> Optional[CatalogItem]:
         q = (raw_name or "").strip().lower()
@@ -329,7 +334,8 @@ async def _llm_understand_telegram_order(
         {"role": "assistant", "content": reply},
     ])
     st["history"] = st["history"][-6:]
-    return reply, bool(parsed.get("ready_to_pay"))
+    cart_changed = json.dumps(cart, sort_keys=True) != before_snapshot
+    return reply, bool(parsed.get("ready_to_pay")), cart_changed
 
 
 async def _find_customer_by_chat(session, chat_id: str) -> Optional[Customer]:
@@ -860,13 +866,22 @@ async def run_telegram_polling():
                                     )
                                     continue
                             elif text_input:
-                                await _react_to_message(client, chat_id, msg_id, "👍")
                                 transcript = text_input
                             else:
                                 continue
 
                             st["mode"] = "ordering"
-                            reply, ready_to_pay = await _llm_understand_telegram_order(session, transcript, st)
+                            bal_now = float(await calculate_customer_balance(session, cust.id))
+                            reply, ready_to_pay, cart_changed = await _llm_understand_telegram_order(
+                                session,
+                                transcript,
+                                st,
+                                customer_name=cust.name,
+                                khata_balance=bal_now,
+                            )
+                            # Only react with 👍 when items were actually added/updated in the cart (never on random chat/questions)
+                            if cart_changed and not voice:
+                                await _react_to_message(client, chat_id, msg_id, "👍")
 
                             if ready_to_pay and st["cart"]:
                                 st["mode"] = "idle"

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { AudioMode } from "./types";
 
 export interface OrbAudioAnalyzer {
@@ -89,98 +89,143 @@ function createAnalyzerObject(analyser: AnalyserNode): OrbAudioAnalyzer {
 export function useOrbAudio(
   audioMode: AudioMode = "ambient",
   audioElement?: React.RefObject<HTMLAudioElement | null>,
-  audioSrc?: string
+  audioSrc?: string,
+  micStream?: MediaStream | null
 ): React.MutableRefObject<OrbAudioAnalyzer | null> {
-  const analyzerRef = useRef<OrbAudioAnalyzer | null>(null);
+  // Two independent analysers: YOUR mic (listening) and the AGENT's audio (speaking).
+  // The returned ref always points at the one matching the current mode.
+  const micAnalyzerRef = useRef<OrbAudioAnalyzer | null>(null);
+  const fileAnalyzerRef = useRef<OrbAudioAnalyzer | null>(null);
+  const modeRef = useRef<AudioMode>(audioMode);
+  modeRef.current = audioMode;
+
+  const [outRef] = useState(() => {
+    const o = {} as React.MutableRefObject<OrbAudioAnalyzer | null>;
+    Object.defineProperty(o, "current", {
+      get: () =>
+        modeRef.current === "mic"
+          ? micAnalyzerRef.current
+          : modeRef.current === "file"
+            ? fileAnalyzerRef.current
+            : null,
+      set: () => {},
+      configurable: true,
+    });
+    return o;
+  });
+
+  // Mic: opened when first needed, kept alive across listening/speaking/thinking flips
+  // (re-requesting getUserMedia on every state change made the orb deaf to the user).
+  const micWantedRef = useRef(false);
+  const micResourcesRef = useRef<{
+    stream: MediaStream;
+    source: MediaStreamAudioSourceNode;
+    analyser: AnalyserNode;
+    owned: boolean;
+  } | null>(null);
+  const micOpeningRef = useRef(false);
+  const micCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    if (audioMode === "ambient") {
-      analyzerRef.current = null;
-      return;
-    }
-
     const ctx = getSharedAudioContext();
     if (!ctx) return;
-
-    if (ctx.state === "suspended") {
-      ctx.resume().catch(() => {});
-    }
-
-    let isCancelled = false;
-    let micStream: MediaStream | null = null;
-    let micSource: MediaStreamAudioSourceNode | null = null;
-    let micAnalyser: AnalyserNode | null = null;
-
     if (audioMode === "mic") {
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 256;
-      analyser.smoothingTimeConstant = 0.65;
-      micAnalyser = analyser;
-      analyzerRef.current = createAnalyzerObject(analyser);
-
-      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-        navigator.mediaDevices
-          .getUserMedia({
-            audio: {
-              echoCancellation: true,
-              noiseSuppression: true,
-              autoGainControl: true,
-            },
-          })
-          .then((stream) => {
-            if (isCancelled) {
-              stream.getTracks().forEach((t) => t.stop());
-              return;
-            }
-            if (ctx.state === "suspended") {
-              ctx.resume().catch(() => {});
-            }
-            micStream = stream;
-            const source = ctx.createMediaStreamSource(stream);
-            source.connect(analyser);
-            micSource = source;
-          })
-          .catch(() => {
-            // Mic permission denied or unavailable; clear analyzer so orb falls back cleanly
-            if (!isCancelled) analyzerRef.current = null;
-          });
+      micWantedRef.current = true;
+      if (micCloseTimer.current) {
+        clearTimeout(micCloseTimer.current);
+        micCloseTimer.current = null;
       }
-    } else if (audioMode === "file" && audioElement?.current) {
-      const el = audioElement.current;
-      try {
-        let binding = mediaElementBindings.get(el);
-        if (!binding) {
+      if (ctx.state === "suspended") ctx.resume().catch(() => {});
+      if (!micResourcesRef.current && !micOpeningRef.current) {
+        const attach = (stream: MediaStream, owned: boolean) => {
           const analyser = ctx.createAnalyser();
-          analyser.fftSize = 256;
-          analyser.smoothingTimeConstant = 0.72;
-          const source = ctx.createMediaElementSource(el);
+          analyser.fftSize = 512;
+          analyser.smoothingTimeConstant = 0.3;
+          const source = ctx.createMediaStreamSource(stream);
           source.connect(analyser);
-          analyser.connect(ctx.destination);
-          binding = { ctx, source, analyser };
-          mediaElementBindings.set(el, binding);
+          micResourcesRef.current = { stream, source, analyser, owned };
+          micAnalyzerRef.current = createAnalyzerObject(analyser);
+          if (ctx.state === "suspended") ctx.resume().catch(() => {});
+        };
+        if (micStream) {
+          // Reuse the live call's mic track: no second getUserMedia, always the real input
+          attach(micStream, false);
+        } else if (navigator.mediaDevices?.getUserMedia) {
+          micOpeningRef.current = true;
+          navigator.mediaDevices
+            .getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+            .then((stream) => {
+              micOpeningRef.current = false;
+              if (!micWantedRef.current) {
+                stream.getTracks().forEach((t) => t.stop());
+                return;
+              }
+              attach(stream, true);
+            })
+            .catch(() => {
+              micOpeningRef.current = false;
+            });
         }
-        if (binding.ctx.state === "suspended") {
-          binding.ctx.resume().catch(() => {});
-        }
-        analyzerRef.current = createAnalyzerObject(binding.analyser);
-      } catch {
-        analyzerRef.current = null;
       }
+    } else if (micResourcesRef.current || micOpeningRef.current) {
+      // Release the mic after a grace period of not needing it
+      if (micCloseTimer.current) clearTimeout(micCloseTimer.current);
+      micCloseTimer.current = setTimeout(() => {
+        micWantedRef.current = false;
+        const r = micResourcesRef.current;
+        if (r) {
+          try {
+            r.source.disconnect();
+            if (r.owned) r.stream.getTracks().forEach((t) => t.stop());
+          } catch {}
+        }
+        micResourcesRef.current = null;
+        micAnalyzerRef.current = null;
+      }, 4000);
     }
+  }, [audioMode, micStream]);
 
+  useEffect(() => {
     return () => {
-      isCancelled = true;
-      try {
-        micSource?.disconnect();
-        micAnalyser?.disconnect();
-        micStream?.getTracks().forEach((t) => t.stop());
-      } catch {
-        // ignore cleanup error
+      micWantedRef.current = false;
+      if (micCloseTimer.current) clearTimeout(micCloseTimer.current);
+      const r = micResourcesRef.current;
+      if (r) {
+        try {
+          r.source.disconnect();
+          if (r.owned) r.stream.getTracks().forEach((t) => t.stop());
+        } catch {}
       }
+      micResourcesRef.current = null;
+      micAnalyzerRef.current = null;
     };
+  }, []);
+
+  useEffect(() => {
+    if (audioMode !== "file" || !audioElement?.current) return;
+    const ctx = getSharedAudioContext();
+    if (!ctx) return;
+    if (ctx.state === "suspended") ctx.resume().catch(() => {});
+    const el = audioElement.current;
+    try {
+      let binding = mediaElementBindings.get(el);
+      if (!binding) {
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 512;
+        analyser.smoothingTimeConstant = 0.45;
+        const source = ctx.createMediaElementSource(el);
+        source.connect(analyser);
+        analyser.connect(ctx.destination);
+        binding = { ctx, source, analyser };
+        mediaElementBindings.set(el, binding);
+      }
+      fileAnalyzerRef.current = createAnalyzerObject(binding.analyser);
+    } catch {
+      fileAnalyzerRef.current = null;
+    }
   }, [audioMode, audioElement, audioSrc]);
 
-  return analyzerRef;
+  return outRef;
 }
 
 export function useCorsAudioSrc(src: string): string {

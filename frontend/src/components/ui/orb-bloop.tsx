@@ -18,6 +18,7 @@ export function OrbBloop({
   audioMode = "ambient",
   audioElement,
   audioSrc,
+  micStream,
   state = BloopState.idle,
   bloopColorMain = [0.1, 0.5, 1.0],
   bloopColorLow = [0.1, 0.2, 0.8],
@@ -30,11 +31,12 @@ export function OrbBloop({
   style,
 }: OrbBloopProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const audioAnalyzerRef = useOrbAudio(audioMode, audioElement, audioSrc);
+  const audioAnalyzerRef = useOrbAudio(audioMode, audioElement, audioSrc, micStream);
   const startTime = useRef(0);
   const stateTrackingRef = useRef({ current: state, enteredAt: 0 });
   const audioAverageRef = useRef([0, 0, 0, 0]);
   const smoothMicRef = useRef(0);
+  const peakRef = useRef(0.2);
   const smoothStateRef = useRef({ listen: 0, think: 0, speak: 0 });
   const cumulativeAudioRef = useRef([0, 0, 0, 0]);
   const lastTimeRef = useRef(0);
@@ -97,7 +99,7 @@ export function OrbBloop({
         const h = canvas.height;
         const cx = w / 2;
         const cy = h / 2;
-        const speed = p.state === BloopState.speak ? 2.6 : p.state === BloopState.listen ? 2.0 : 1.0;
+        const speed = p.state === BloopState.speak ? 1.3 : p.state === BloopState.listen ? 1.2 : 1.0;
         const t = time * speed;
         const r = w * 0.41 * (1 + Math.sin(t * 1.4) * 0.018 + micLevel * 0.18);
 
@@ -218,30 +220,38 @@ export function OrbBloop({
         if (activeState === BloopState.speak && avg[0] < 0.02) {
           const cadence =
             0.22 +
-            0.14 * Math.sin(time * 5.2) +
-            0.09 * Math.sin(time * 8.7 + 1.1) +
-            0.06 * Math.cos(time * 3.1);
+            0.14 * Math.sin(time * 3.0) +
+            0.09 * Math.sin(time * 4.6 + 1.1) +
+            0.06 * Math.cos(time * 1.8);
           avg = [cadence, cadence * 0.85, cadence * 0.95, cadence * 0.75];
           micLevel = cadence;
         }
 
-        // ChatGPT-style perceptual sensitivity + asymmetric EMA (smooth attack, silky liquid release)
+        // Live-cloud response: adaptive auto-gain (quiet and loud voices both fill the range),
+        // fast attack so it reacts the instant you speak, soft release so it breathes like a cloud.
+        const live = activeState === BloopState.listen || activeState === BloopState.speak;
+        const rawPeak = Math.max(micLevel, avg[0], avg[1], avg[2], avg[3]);
+        const peak = peakRef.current;
+        peakRef.current = rawPeak > peak ? rawPeak : peak + (rawPeak - peak) * (1 - Math.exp(-dt / 2.5));
+        const gain = live ? 1 / Math.max(0.25, peakRef.current) : 1;
         const boost = (v: number) => {
-          const gated = Math.max(0, v - 0.015);
-          return Math.min(1.0, Math.pow(gated * 2.1, 0.75));
+          const gated = Math.max(0, v - 0.035);
+          return Math.min(1.0, Math.pow(Math.min(1, gated * gain * 1.15), 0.7));
         };
+        // Frame-rate independent smoothing (time constants in seconds)
+        const k = (tc: number) => 1 - Math.exp(-dt / tc);
         const dtScale = Math.min(2.0, dt * 60);
         const targetMic = boost(micLevel);
-        const micAlpha = (targetMic > smoothMicRef.current ? 0.18 : 0.065) * dtScale;
-        smoothMicRef.current += (targetMic - smoothMicRef.current) * Math.min(1, micAlpha);
+        smoothMicRef.current +=
+          (targetMic - smoothMicRef.current) * k(targetMic > smoothMicRef.current ? 0.035 : 0.22);
 
         for (let i = 0; i < 4; i++) {
           const target = boost(avg[i]);
-          const alpha = (target > audioAverageRef.current[i] ? 0.18 : 0.065) * dtScale;
           audioAverageRef.current[i] +=
-            (target - audioAverageRef.current[i]) * Math.min(1, alpha);
+            (target - audioAverageRef.current[i]) *
+            k(target > audioAverageRef.current[i] ? 0.04 : 0.24);
           cumulativeAudioRef.current[i] +=
-            audioAverageRef.current[i] * dtScale * 0.16;
+            audioAverageRef.current[i] * dtScale * 0.05;
         }
 
         // Smoothly cross-fade shader state weights so idle <-> listen <-> speak never snaps

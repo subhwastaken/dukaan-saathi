@@ -11,6 +11,7 @@ export interface OrbBloopProps {
   audioMode?: AudioMode;
   audioElement?: React.RefObject<HTMLAudioElement | null>;
   audioSrc?: string;
+  micStream?: MediaStream | null;
   state?: BloopState;
   bloopColorMain?: [number, number, number];
   bloopColorLow?: [number, number, number];
