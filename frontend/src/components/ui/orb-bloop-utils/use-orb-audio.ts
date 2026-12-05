@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import type { AudioMode } from "./types";
 
 export interface OrbAudioAnalyzer {
@@ -97,11 +97,14 @@ export function useOrbAudio(
   const micAnalyzerRef = useRef<OrbAudioAnalyzer | null>(null);
   const fileAnalyzerRef = useRef<OrbAudioAnalyzer | null>(null);
   const modeRef = useRef<AudioMode>(audioMode);
-  modeRef.current = audioMode;
+  const outRef = useRef<OrbAudioAnalyzer | null>(null);
 
-  const [outRef] = useState(() => {
-    const o = {} as React.MutableRefObject<OrbAudioAnalyzer | null>;
-    Object.defineProperty(o, "current", {
+  useLayoutEffect(() => {
+    modeRef.current = audioMode;
+  }, [audioMode]);
+
+  useLayoutEffect(() => {
+    Object.defineProperty(outRef, "current", {
       get: () =>
         modeRef.current === "mic"
           ? micAnalyzerRef.current
@@ -111,8 +114,7 @@ export function useOrbAudio(
       set: () => {},
       configurable: true,
     });
-    return o;
-  });
+  }, []);
 
   // Mic: opened when first needed, kept alive across listening/speaking/thinking flips
   // (re-requesting getUserMedia on every state change made the orb deaf to the user).

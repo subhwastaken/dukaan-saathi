@@ -155,10 +155,15 @@ async def simulate_voice_order(
     cust_res = await session.execute(select(Customer).where(Customer.id == req.customer_id))
     customer = cust_res.scalar_one_or_none()
     if not customer:
-        customer = Customer(telegram_id=req.telegram_id or "1001", name="Demo Customer")
-        session.add(customer)
-        await session.commit()
-        await session.refresh(customer)
+        tid = req.telegram_id or "1001"
+        customer = (
+            await session.execute(select(Customer).where(Customer.telegram_id == tid))
+        ).scalar_one_or_none()
+        if not customer:
+            customer = Customer(telegram_id=tid, name="Demo Customer")
+            session.add(customer)
+            await session.commit()
+            await session.refresh(customer)
 
     # 1. Customer Agent extracts
     extracted = await customer_agent.extract_order_from_transcript(req.transcript, req.language or "hi")

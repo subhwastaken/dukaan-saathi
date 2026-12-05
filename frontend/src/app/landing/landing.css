@@ -1,0 +1,859 @@
+.petalyx-root {
+  --ink: #121410;
+  --olive: #4d6a10;
+  --green: #6f9a0c;
+  --lime: #b4cd52;
+  --pill: #e7efcf;
+  --line: #eef0ea;
+  --bg: #fff;
+  --radius: 22px;
+  font-family: "Inter Tight", var(--font-jakarta), system-ui, sans-serif;
+  color: var(--ink);
+  background: #e9eee0;
+  overflow-x: clip;
+  -webkit-font-smoothing: antialiased;
+  min-height: 100vh;
+}
+.petalyx-root *,
+.petalyx-root *::before,
+.petalyx-root *::after {
+  box-sizing: border-box;
+}
+html.lenis,
+html.lenis body {
+  height: auto;
+}
+.lenis.lenis-smooth {
+  scroll-behavior: auto !important;
+}
+.petalyx-root img,
+.petalyx-root video {
+  display: block;
+  max-width: 100%;
+}
+.petalyx-root a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.petalyx-root .pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--pill);
+  color: #2c3a10;
+  letter-spacing: 0.01em;
+}
+.petalyx-root .h2 {
+  font-size: clamp(26px, 3.1vw, 44px);
+  font-weight: 400;
+  letter-spacing: -0.03em;
+  line-height: 1.12;
+  text-align: center;
+}
+.petalyx-root .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 999px;
+  background: var(--olive);
+  color: #f3f8e4;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    0 4px 10px rgba(0, 0, 0, 0.14);
+  transition: transform 0.25s ease-out, background-color 0.25s ease-out;
+}
+.petalyx-root .btn:hover {
+  background: #5a7c14;
+}
+.petalyx-root .btn:active {
+  transform: scale(0.98);
+}
+.petalyx-root .btn-lg {
+  height: 44px;
+  padding: 0 24px;
+  font-size: 15px;
+}
+.petalyx-root .btn:focus-visible,
+.petalyx-root .brand:focus-visible {
+  outline: 2px solid #f0a24c;
+  outline-offset: 3px;
+}
+.petalyx-root .w {
+  display: inline-block;
+  will-change: transform, filter, opacity;
+}
+.petalyx-root .glass {
+  position: absolute;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  backdrop-filter: blur(10px) saturate(1.2);
+  -webkit-backdrop-filter: blur(10px) saturate(1.2);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4);
+}
+.petalyx-root .grid-sq {
+  position: absolute;
+  border: 1px solid #edf0e8;
+  border-radius: 10px;
+  pointer-events: none;
+}
+.petalyx-root .sq-field {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 42%;
+  z-index: 1;
+  pointer-events: none;
+  mask-image: linear-gradient(#000, transparent);
+  -webkit-mask-image: linear-gradient(#000, transparent);
+}
+
+@keyframes driftA {
+  from {
+    transform: translateX(0) translateY(0);
+  }
+  to {
+    transform: translateX(26px) translateY(4px);
+  }
+}
+@keyframes driftB {
+  from {
+    transform: translateX(0) translateY(0);
+  }
+  to {
+    transform: translateX(-30px) translateY(6px);
+  }
+}
+.petalyx-root .drift-a {
+  animation: driftA 14s ease-in-out infinite alternate;
+}
+.petalyx-root .drift-b {
+  animation: driftB 17s ease-in-out infinite alternate;
+}
+
+.petalyx-root .backdrop {
+  position: fixed;
+  inset: -40px;
+  z-index: 0;
+  background: url("https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20261021_093215_b7826239-e451-4e15-b42b-d6bcf9497a32.png")
+    center 70% / cover no-repeat;
+  filter: blur(18px) saturate(1.1);
+  transform: scale(1.3);
+}
+.petalyx-root #app {
+  position: relative;
+  z-index: 1;
+  background: #fff;
+  transform-origin: 50% 50vh;
+  overflow: clip;
+}
+.petalyx-root.intro #app {
+  transform: scale(0.9);
+  border-radius: 28px;
+}
+
+/* HERO */
+.petalyx-root .hero {
+  position: relative;
+  height: 100vh;
+  min-height: 620px;
+  overflow: hidden;
+  background: #fff;
+}
+.petalyx-root .nav {
+  position: absolute;
+  top: 22px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 44px;
+  padding: 5px 5px 5px 16px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.05),
+    0 6px 18px rgba(0, 0, 0, 0.06);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+.petalyx-root .brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 20px;
+  font-weight: 500;
+  letter-spacing: -0.04em;
+  white-space: nowrap;
+}
+.petalyx-root .brand-logo {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+.petalyx-root .cloud {
+  position: absolute;
+  z-index: 4;
+  pointer-events: none;
+}
+.petalyx-root .cloud-l {
+  top: -3%;
+  left: -5%;
+  width: min(44vw, 640px);
+}
+.petalyx-root .cloud-r {
+  top: 2%;
+  right: -6%;
+  width: min(42vw, 620px);
+}
+.petalyx-root .cloud img {
+  width: 100%;
+}
+.petalyx-root .hero-copy {
+  position: absolute;
+  z-index: 6;
+  top: 26%;
+  left: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+  padding: 0 16px;
+  text-align: center;
+}
+.petalyx-root #heroTitle {
+  font-size: clamp(34px, 5.2vw, 76px);
+  font-weight: 400;
+  letter-spacing: -0.045em;
+  line-height: 1.04;
+}
+.petalyx-root #heroTitle em {
+  color: var(--olive);
+  font-style: italic;
+  font-weight: 500;
+}
+.petalyx-root .hero-media {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 72%;
+  z-index: 2;
+  mask-image: linear-gradient(to bottom, transparent 0, #000 22%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 22%);
+}
+.petalyx-root #heroVideo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 70%;
+}
+.petalyx-root .hero-glass {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+}
+
+/* STATS */
+.petalyx-root .stats {
+  position: relative;
+  height: 100vh;
+  min-height: 680px;
+  overflow: hidden;
+  background: #fff;
+}
+.petalyx-root .tree-wrap {
+  position: absolute;
+  z-index: 2;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: -2%;
+  width: min(340px, 58vw);
+  pointer-events: none;
+}
+.petalyx-root .tree {
+  width: 100%;
+}
+.petalyx-root .stats-inner {
+  position: relative;
+  z-index: 3;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 22px;
+  padding: 0 16px;
+}
+.petalyx-root .stats-inner .h2 {
+  margin-bottom: 18px;
+}
+.petalyx-root .cards {
+  position: relative;
+  z-index: 4;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+  width: min(880px, 100%);
+}
+.petalyx-root .card {
+  height: 150px;
+  padding: 18px 22px;
+  border-radius: 22px;
+  background: var(--lime);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  mask:
+    radial-gradient(circle 17px at 0 55%, #0000 97%, #000) left / 51% 100%
+      no-repeat,
+    radial-gradient(circle 17px at 100% 55%, #0000 97%, #000) right / 51% 100%
+      no-repeat;
+  -webkit-mask:
+    radial-gradient(circle 17px at 0 55%, #0000 97%, #000) left / 51% 100%
+      no-repeat,
+    radial-gradient(circle 17px at 100% 55%, #0000 97%, #000) right / 51% 100%
+      no-repeat;
+}
+.petalyx-root .card span {
+  font-size: 11px;
+  font-weight: 500;
+  color: #2a3410;
+}
+.petalyx-root .card b {
+  font-size: clamp(30px, 3.4vw, 44px);
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  color: #151a08;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.petalyx-root .cards-shadow {
+  width: min(820px, 94%);
+  height: 10px;
+  margin-top: -18px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(0, 0, 0, 0.08), transparent);
+  z-index: 3;
+}
+.petalyx-root .logos-wrap {
+  position: relative;
+  width: min(920px, 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.petalyx-root .band {
+  position: absolute;
+  z-index: 5;
+  left: 50%;
+  transform: translateX(-50%);
+  top: -6px;
+  width: min(340px, 58vw);
+  height: 64px;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  background: rgba(255, 255, 255, 0.12);
+  mask-image: linear-gradient(
+    90deg,
+    transparent,
+    #000 18%,
+    #000 82%,
+    transparent
+  );
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    transparent,
+    #000 18%,
+    #000 82%,
+    transparent
+  );
+  pointer-events: none;
+}
+.petalyx-root .logos {
+  position: relative;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  width: min(920px, 100%);
+  padding: 6px 10px;
+  color: #151515;
+}
+.petalyx-root .logo-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  white-space: nowrap;
+}
+.petalyx-root .logo-item.light {
+  font-weight: 400;
+}
+
+/* LOOP ACCORDION */
+.petalyx-root .loop {
+  position: relative;
+  height: 100vh;
+  min-height: 540px;
+  overflow: hidden;
+  background: #fff;
+}
+.petalyx-root .loop-cloud {
+  position: absolute;
+  z-index: 3;
+  top: 4vh;
+  left: -4vw;
+  width: min(36vw, 520px);
+  pointer-events: none;
+}
+.petalyx-root .loop-cloud img {
+  width: 100%;
+}
+.petalyx-root .loop-head {
+  position: absolute;
+  z-index: 4;
+  top: clamp(24px, 6vh, 64px);
+  left: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 0 16px;
+  pointer-events: none;
+}
+.petalyx-root .track {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  display: flex;
+}
+.petalyx-root .panel {
+  position: relative;
+  flex: 0 0 clamp(96px, 11vw, 170px);
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  border: none;
+  border-right: 1px solid var(--line);
+  padding: 0;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  transition: flex-grow 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: flex-grow;
+}
+.petalyx-root .panel:last-child {
+  border-right: none;
+}
+.petalyx-root .panel:focus-visible {
+  outline: 2px solid var(--olive);
+  outline-offset: -4px;
+}
+.petalyx-root .panel.is-active {
+  flex-grow: 1;
+  cursor: default;
+}
+.petalyx-root .panel-in {
+  position: absolute;
+  left: clamp(14px, 1.8vw, 28px);
+  bottom: clamp(28px, 6vh, 72px);
+  display: flex;
+  align-items: flex-end;
+  gap: clamp(18px, 2.2vw, 34px);
+  width: max-content;
+}
+.petalyx-root .num {
+  font-size: clamp(120px, 28vh, 320px);
+  font-weight: 600;
+  line-height: 0.74;
+  letter-spacing: -0.07em;
+  user-select: none;
+}
+.petalyx-root .step {
+  position: relative;
+  width: min(540px, 40vw);
+  padding-bottom: 6px;
+  opacity: 0;
+  transform: translateX(-24px);
+  transition: opacity 0.3s ease-out, transform 0.35s ease-out;
+}
+.petalyx-root .panel.is-active .step {
+  opacity: 1;
+  transform: translateX(0);
+  transition:
+    opacity 0.5s 0.2s ease-out,
+    transform 0.6s 0.15s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.petalyx-root .step h3 {
+  font-size: clamp(32px, 3.2vw, 52px);
+  font-weight: 500;
+  letter-spacing: -0.03em;
+  line-height: 1.12;
+  margin-bottom: 14px;
+}
+.petalyx-root .step p {
+  font-size: clamp(18px, 1.5vw, 23px);
+  line-height: 1.5;
+  color: #2b2e27;
+}
+.petalyx-root .mini-cloud {
+  position: absolute;
+  left: -10%;
+  bottom: calc(100% + clamp(56px, 10vh, 120px));
+  width: min(18vw, 250px);
+  max-width: none;
+  pointer-events: none;
+  animation: driftA 9s ease-in-out infinite alternate;
+}
+
+/* 4d. PETALYX CHERRY-BLOSSOM LAKE CTA */
+.petalyx-root .cta {
+  position: relative;
+  min-height: clamp(680px, 86vh, 920px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(96px, 14vh, 148px) 24px clamp(120px, 16vh, 180px);
+  overflow: hidden;
+  background: #ffffff;
+}
+.petalyx-root .cta-img {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    #000 16%,
+    #000 84%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    #000 16%,
+    #000 84%,
+    transparent 100%
+  );
+}
+.petalyx-root #ctaImg {
+  width: 100%;
+  height: 116%;
+  object-fit: cover;
+  object-position: center 55%;
+  display: block;
+}
+.petalyx-root .petals {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 2;
+}
+.petalyx-root .petal {
+  position: absolute;
+  top: -28px;
+  width: 14px;
+  height: 10px;
+  border-radius: 80% 0 80% 10%;
+  background: linear-gradient(135deg, #ffd6e6 0%, #ff9fc4 100%);
+  opacity: 0.85;
+  animation: petalFall linear infinite;
+}
+@keyframes petalFall {
+  0% {
+    transform: translate3d(0, -10px, 0) rotate(0deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.88;
+  }
+  88% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate3d(var(--dx, 40px), 105vh, 0) rotate(320deg);
+    opacity: 0;
+  }
+}
+.petalyx-root #ctaCard {
+  position: relative;
+  z-index: 3;
+  max-width: 720px;
+  width: 100%;
+  text-align: center;
+  padding: clamp(36px, 5vw, 60px) clamp(24px, 5vw, 56px);
+  border-radius: 28px;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow: 0 28px 72px rgba(14, 18, 28, 0.14);
+}
+.petalyx-root #ctaCard .h2 {
+  margin-top: 16px;
+}
+.petalyx-root #ctaCard p {
+  margin: 16px auto 0;
+  max-width: 46ch;
+  font-size: clamp(16px, 1.35vw, 19px);
+  line-height: 1.55;
+  color: #2b2e27;
+}
+.petalyx-root #ctaCard .btn {
+  margin-top: 28px;
+}
+
+/* 4d. PETALYX CHERRY-BLOSSOM LAKE CTA */
+.petalyx-root .cta {
+  position: relative;
+  min-height: clamp(680px, 86vh, 920px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(96px, 14vh, 148px) 24px clamp(120px, 16vh, 180px);
+  overflow: hidden;
+  background: #ffffff;
+}
+.petalyx-root .cta-img {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    #000 16%,
+    #000 84%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    #000 16%,
+    #000 84%,
+    transparent 100%
+  );
+}
+.petalyx-root #ctaImg {
+  width: 100%;
+  height: 116%;
+  object-fit: cover;
+  object-position: center 55%;
+  display: block;
+}
+.petalyx-root .petals {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 2;
+}
+.petalyx-root .petal {
+  position: absolute;
+  top: -28px;
+  width: 14px;
+  height: 10px;
+  border-radius: 80% 0 80% 10%;
+  background: linear-gradient(135deg, #ffd6e6 0%, #ff9fc4 100%);
+  opacity: 0.85;
+  animation: petalFall linear infinite;
+}
+@keyframes petalFall {
+  0% {
+    transform: translate3d(0, -10px, 0) rotate(0deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.88;
+  }
+  88% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate3d(var(--dx, 40px), 105vh, 0) rotate(320deg);
+    opacity: 0;
+  }
+}
+.petalyx-root #ctaCard {
+  position: relative;
+  z-index: 3;
+  max-width: 720px;
+  width: 100%;
+  text-align: center;
+  padding: clamp(36px, 5vw, 60px) clamp(24px, 5vw, 56px);
+  border-radius: 28px;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow: 0 28px 72px rgba(14, 18, 28, 0.14);
+}
+.petalyx-root #ctaCard .h2 {
+  margin-top: 16px;
+}
+.petalyx-root #ctaCard p {
+  margin: 16px auto 0;
+  max-width: 46ch;
+  font-size: clamp(16px, 1.35vw, 19px);
+  line-height: 1.55;
+  color: #2b2e27;
+}
+.petalyx-root #ctaCard .btn {
+  margin-top: 28px;
+}
+
+/* FUZZY CRITTER FOOTER THEME TOKENS */
+.petalyx-root .fcf-root {
+  --color-background: #ffffff;
+  --color-foreground: #121410;
+  --color-muted-foreground: #5f6458;
+  --color-border: #e6e9df;
+  --color-primary: #4d6a10;
+  font-family: "Inter Tight", system-ui, sans-serif;
+}
+
+/* RESPONSIVE */
+@media (max-width: 900px) {
+  .petalyx-root .nav {
+    gap: 24px;
+  }
+  .petalyx-root .cards {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .petalyx-root .card {
+    height: 120px;
+  }
+  .petalyx-root .logos {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 14px 26px;
+  }
+  .petalyx-root .logo-item {
+    font-size: 17px;
+  }
+  .petalyx-root .stats {
+    height: auto;
+    min-height: 100vh;
+    padding: 90px 0 300px;
+  }
+  .petalyx-root .tree-wrap {
+    bottom: 0;
+  }
+  .petalyx-root .band {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  .petalyx-root .hero {
+    height: 100svh;
+    min-height: 560px;
+  }
+  .petalyx-root .hero-copy {
+    top: 22%;
+  }
+  .petalyx-root .hero-media {
+    height: 66%;
+    mask-image: linear-gradient(to bottom, transparent 0, #000 14%);
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 14%);
+  }
+  .petalyx-root #heroVideo {
+    object-position: 38% 100%;
+    transform: scale(1.12);
+    transform-origin: 50% 100%;
+  }
+  .petalyx-root .cloud-l {
+    width: 70vw;
+    left: -18vw;
+    top: 6%;
+  }
+  .petalyx-root .cloud-r {
+    width: 66vw;
+    right: -20vw;
+    top: 10%;
+  }
+  .petalyx-root .nav {
+    top: 16px;
+    gap: 18px;
+    padding-left: 12px;
+  }
+  .petalyx-root .brand {
+    font-size: 18px;
+  }
+  .petalyx-root .loop {
+    height: auto;
+    min-height: 0;
+    padding: 12vh 0 40px;
+  }
+  .petalyx-root .loop-head {
+    position: relative;
+    top: auto;
+  }
+  .petalyx-root .loop-cloud {
+    width: 62vw;
+    left: -14vw;
+    top: 2vh;
+    opacity: 0.9;
+  }
+  .petalyx-root .track {
+    position: relative;
+    inset: auto;
+    flex-direction: column;
+    margin-top: 40px;
+  }
+  .petalyx-root .panel {
+    flex: none;
+    height: auto;
+    overflow: visible;
+    border-right: none;
+    border-top: 1px solid var(--line);
+    cursor: auto;
+  }
+  .petalyx-root .panel-in {
+    position: relative;
+    left: auto;
+    bottom: auto;
+    width: auto;
+    padding: 28px 16px;
+    gap: 18px;
+  }
+  .petalyx-root .num {
+    font-size: 140px;
+  }
+  .petalyx-root .step,
+  .petalyx-root .panel.is-active .step {
+    opacity: 1;
+    transform: none;
+    width: auto;
+  }
+  .petalyx-root .mini-cloud {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .petalyx-root .drift-a,
+  .petalyx-root .drift-b {
+    animation: none !important;
+  }
+}

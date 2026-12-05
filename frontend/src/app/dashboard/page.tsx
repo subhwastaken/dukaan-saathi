@@ -13,7 +13,7 @@ import {
   CurrencyInr,
   Receipt,
   Package,
-  Sparkle,
+  PaperPlaneTilt,
   Copy,
   Plus,
   Minus,
@@ -196,9 +196,14 @@ export default function VendorDashboard() {
   }, []);
 
   useEffect(() => {
-    fetchData();
+    const initial = setTimeout(() => {
+      void fetchData();
+    }, 0);
     const interval = setInterval(fetchData, 4000);
-    return () => clearInterval(interval);
+    return () => {
+      clearTimeout(initial);
+      clearInterval(interval);
+    };
   }, [fetchData]);
 
   const speakSoundbox = (text: string, lang = "en-IN") => {
@@ -458,24 +463,14 @@ export default function VendorDashboard() {
   const outOfStockCount = catalog.filter((item) => item.stock_qty <= 0).length;
 
   return (
-    <div className="min-h-screen relative overflow-x-clip bg-gradient-to-br from-[#FAFCFF] via-[#F2F6FE] to-[#E8EFFC] text-[#13121E] flex flex-col font-sans selection:bg-indigo-500/15 selection:text-indigo-700">
-      {/* Subtle Sarvam-inspired ambient radial glows */}
-      <div
-        className="pointer-events-none fixed inset-0 overflow-hidden z-0"
-        aria-hidden="true"
-      >
-        <div className="absolute -top-24 -left-24 w-[460px] h-[460px] rounded-full bg-[radial-gradient(circle,rgba(249,115,22,0.11)_0%,transparent_68%)]" />
-        <div className="absolute -top-20 right-[-80px] w-[520px] h-[520px] rounded-full bg-[radial-gradient(circle,rgba(79,70,229,0.11)_0%,transparent_68%)]" />
-        <div className="absolute bottom-[-140px] left-1/2 -translate-x-1/2 w-[640px] h-[420px] rounded-full bg-[radial-gradient(circle,rgba(37,99,235,0.08)_0%,transparent_70%)]" />
-      </div>
-
+    <div className="min-h-screen relative overflow-x-clip bg-[#F8FAFC] text-[#13121E] flex flex-col font-sans selection:bg-blue-500/15 selection:text-blue-700">
       {/* Top Bar */}
-      <header className="border-b border-white/80 bg-white/70 backdrop-blur-xl shadow-[0_8px_30px_-14px_rgba(30,32,51,0.08)] sticky top-0 z-40">
+      <header className="border-b border-slate-200/80 bg-white/85 backdrop-blur-xl shadow-xs sticky top-0 z-40">
         <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
           <div className="flex items-center space-x-3.5">
             <Link
               href="/"
-              className="w-9 h-9 rounded-full border border-slate-200/80 bg-white/80 text-slate-600 hover:text-[#13121E] hover:border-indigo-200 hover:bg-white shadow-xs flex items-center justify-center transition-all"
+              className="w-9 h-9 rounded-full border border-slate-200/80 bg-white text-slate-600 hover:text-[#13121E] hover:border-slate-300 shadow-xs flex items-center justify-center transition-colors"
               title="Back to Voice Counter"
             >
               <ArrowLeft className="w-4 h-4" />
@@ -490,8 +485,8 @@ export default function VendorDashboard() {
                 <span className="font-bold text-[#13121E] text-base tracking-tight">
                   Dukaan Saathi Store
                 </span>
-                <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-[#059669] border border-emerald-500/25 font-semibold inline-flex items-center gap-1.5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#059669] animate-pulse" />
+                <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-50 text-[#059669] border border-emerald-200 font-semibold inline-flex items-center gap-1">
+                  <CheckCircle weight="fill" className="w-3 h-3 text-[#059669]" />
                   Store Live
                 </span>
               </div>
@@ -504,11 +499,12 @@ export default function VendorDashboard() {
           <div className="flex items-center space-x-2.5">
             {/* Soundbox toggle */}
             <button
+              type="button"
               onClick={() => setSoundboxEnabled(!soundboxEnabled)}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border flex items-center gap-1.5 transition-all shadow-xs cursor-pointer ${
+              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border flex items-center gap-1.5 transition-colors shadow-xs cursor-pointer ${
                 soundboxEnabled
-                  ? "border-indigo-200/90 bg-indigo-50/90 text-[#4F46E5] hover:bg-indigo-100/80"
-                  : "border-slate-200/90 bg-white/80 text-slate-500 hover:text-slate-700"
+                  ? "border-blue-200 bg-blue-50 text-[#2563EB] hover:bg-blue-100/80"
+                  : "border-slate-200/90 bg-white text-slate-500 hover:text-slate-700"
               }`}
             >
               {soundboxEnabled ? (
@@ -520,8 +516,9 @@ export default function VendorDashboard() {
             </button>
 
             <button
+              type="button"
               onClick={fetchData}
-              className="w-9 h-9 rounded-full border border-slate-200/80 bg-white/80 text-slate-600 hover:text-[#4F46E5] hover:border-indigo-200 hover:bg-white shadow-xs flex items-center justify-center transition-all cursor-pointer"
+              className="w-9 h-9 rounded-full border border-slate-200/80 bg-white text-slate-600 hover:text-[#2563EB] hover:border-slate-300 shadow-xs flex items-center justify-center transition-colors cursor-pointer"
               title="Refresh"
             >
               <ArrowsClockwise weight="duotone" className="w-4 h-4" />
@@ -534,12 +531,10 @@ export default function VendorDashboard() {
       <main className="relative z-10 max-w-7xl mx-auto px-6 py-8 flex-1 w-full space-y-7">
         {/* 4 Store Owner KPI Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="p-5 rounded-[24px] bg-white/75 backdrop-blur-md border border-white/90 shadow-[0_12px_36px_-12px_rgba(30,32,51,0.08)] hover:shadow-[0_16px_40px_-12px_rgba(79,70,229,0.14)] transition-all">
+          <div className="p-5 rounded-[24px] bg-white border border-slate-200/80 shadow-sm">
             <div className="flex items-center justify-between text-xs font-medium text-slate-600 mb-3">
               <span>Total Orders</span>
-              <span className="w-8 h-8 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-[#4F46E5]">
-                <Receipt weight="duotone" className="w-4 h-4" />
-              </span>
+              <Receipt weight="duotone" className="w-5 h-5 text-[#2563EB]" />
             </div>
             <div className="text-2xl font-bold text-[#13121E] tabular-nums tracking-tight">
               {orders.length}
@@ -549,12 +544,10 @@ export default function VendorDashboard() {
             </span>
           </div>
 
-          <div className="p-5 rounded-[24px] bg-white/75 backdrop-blur-md border border-white/90 shadow-[0_12px_36px_-12px_rgba(30,32,51,0.08)] hover:shadow-[0_16px_40px_-12px_rgba(244,63,94,0.12)] transition-all">
+          <div className="p-5 rounded-[24px] bg-white border border-slate-200/80 shadow-sm">
             <div className="flex items-center justify-between text-xs font-medium text-slate-600 mb-3">
               <span>Pending Khata</span>
-              <span className="w-8 h-8 rounded-2xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center text-rose-600">
-                <CurrencyInr weight="duotone" className="w-4 h-4" />
-              </span>
+              <CurrencyInr weight="duotone" className="w-5 h-5 text-rose-600" />
             </div>
             <div className="text-2xl font-bold text-rose-600 tabular-nums tracking-tight">
               ₹{totalUdhaar.toFixed(2)}
@@ -564,12 +557,10 @@ export default function VendorDashboard() {
             </span>
           </div>
 
-          <div className="p-5 rounded-[24px] bg-white/75 backdrop-blur-md border border-white/90 shadow-[0_12px_36px_-12px_rgba(30,32,51,0.08)] hover:shadow-[0_16px_40px_-12px_rgba(5,150,105,0.14)] transition-all">
+          <div className="p-5 rounded-[24px] bg-white border border-slate-200/80 shadow-sm">
             <div className="flex items-center justify-between text-xs font-medium text-slate-600 mb-3">
               <span>Payments Collected</span>
-              <span className="w-8 h-8 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-[#059669]">
-                <ShieldCheck weight="duotone" className="w-4 h-4" />
-              </span>
+              <ShieldCheck weight="duotone" className="w-5 h-5 text-[#059669]" />
             </div>
             <div className="text-2xl font-bold text-[#059669] tabular-nums tracking-tight">
               ₹{totalCollected.toFixed(2)}
@@ -579,12 +570,10 @@ export default function VendorDashboard() {
             </span>
           </div>
 
-          <div className="p-5 rounded-[24px] bg-white/75 backdrop-blur-md border border-white/90 shadow-[0_12px_36px_-12px_rgba(30,32,51,0.08)] hover:shadow-[0_16px_40px_-12px_rgba(249,115,22,0.14)] transition-all">
+          <div className="p-5 rounded-[24px] bg-white border border-slate-200/80 shadow-sm">
             <div className="flex items-center justify-between text-xs font-medium text-slate-600 mb-3">
               <span>Store Inventory</span>
-              <span className="w-8 h-8 rounded-2xl bg-orange-500/10 border border-orange-500/20 flex items-center justify-center text-[#F97316]">
-                <Package weight="duotone" className="w-4 h-4" />
-              </span>
+              <Package weight="duotone" className="w-5 h-5 text-[#F97316]" />
             </div>
             <div className="text-2xl font-bold text-[#13121E] tabular-nums tracking-tight">
               {inStockCount} in stock
@@ -595,44 +584,48 @@ export default function VendorDashboard() {
           </div>
         </div>
 
-        {/* Navigation Tabs (3 Clean Store Tabs) */}
-        <div className="inline-flex flex-wrap items-center gap-1.5 p-1.5 rounded-full bg-white/75 backdrop-blur-md border border-white/90 shadow-[0_10px_28px_-12px_rgba(30,32,51,0.08)]">
+        {/* Navigation Tabs (4 Clean Store Tabs) */}
+        <div className="inline-flex flex-wrap items-center gap-1.5 p-1.5 rounded-full bg-white border border-slate-200/80 shadow-xs">
           <button
+            type="button"
             onClick={() => setActiveTab("orders")}
-            className={`px-4 py-2 text-xs font-semibold rounded-full transition-all cursor-pointer ${
+            className={`px-4 py-2 text-xs font-semibold rounded-full transition-colors cursor-pointer ${
               activeTab === "orders"
-                ? "bg-[#4F46E5] text-white shadow-[0_6px_16px_-4px_rgba(79,70,229,0.45)]"
-                : "text-slate-600 hover:text-[#13121E] hover:bg-white/80"
+                ? "bg-[#2563EB] text-white"
+                : "text-slate-600 hover:text-[#13121E] hover:bg-slate-100"
             }`}
           >
             Orders ({orders.length})
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab("ledger")}
-            className={`px-4 py-2 text-xs font-semibold rounded-full transition-all cursor-pointer ${
+            className={`px-4 py-2 text-xs font-semibold rounded-full transition-colors cursor-pointer ${
               activeTab === "ledger"
-                ? "bg-[#4F46E5] text-white shadow-[0_6px_16px_-4px_rgba(79,70,229,0.45)]"
-                : "text-slate-600 hover:text-[#13121E] hover:bg-white/80"
+                ? "bg-[#2563EB] text-white"
+                : "text-slate-600 hover:text-[#13121E] hover:bg-slate-100"
             }`}
           >
             Customer Khata ({customers.length})
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab("catalog")}
-            className={`px-4 py-2 text-xs font-semibold rounded-full transition-all cursor-pointer ${
+            className={`px-4 py-2 text-xs font-semibold rounded-full transition-colors cursor-pointer ${
               activeTab === "catalog"
-                ? "bg-[#4F46E5] text-white shadow-[0_6px_16px_-4px_rgba(79,70,229,0.45)]"
-                : "text-slate-600 hover:text-[#13121E] hover:bg-white/80"
+                ? "bg-[#2563EB] text-white"
+                : "text-slate-600 hover:text-[#13121E] hover:bg-slate-100"
             }`}
           >
             Store Inventory ({catalog.length} items)
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab("cash")}
-            className={`px-4 py-2 text-xs font-semibold rounded-full transition-all cursor-pointer ${
+            className={`px-4 py-2 text-xs font-semibold rounded-full transition-colors cursor-pointer ${
               activeTab === "cash"
-                ? "bg-[#059669] text-white shadow-[0_6px_16px_-4px_rgba(5,150,105,0.45)]"
-                : "text-slate-600 hover:text-[#13121E] hover:bg-white/80"
+                ? "bg-[#059669] text-white"
+                : "text-slate-600 hover:text-[#13121E] hover:bg-slate-100"
             }`}
           >
             Cash Counter ({customers.filter((c) => c.current_balance > 0).length} due)
@@ -645,7 +638,7 @@ export default function VendorDashboard() {
             {/* Orders List */}
             <div className="lg:col-span-5 space-y-3">
               {orders.length === 0 ? (
-                <div className="p-8 text-center text-slate-500 text-xs border border-dashed border-indigo-200/80 bg-white/60 backdrop-blur-sm rounded-[24px]">
+                <div className="p-8 text-center text-slate-500 text-xs border border-dashed border-slate-300 bg-white rounded-[24px]">
                   No orders yet. Customer orders with Raju appear here live.
                 </div>
               ) : (
@@ -653,15 +646,16 @@ export default function VendorDashboard() {
                   const payBadge = getPaymentBadge(o.payment_method);
                   const statusBadge = getStatusBadge(o.status);
                   return (
-                    <div
+                    <button
+                      type="button"
                       key={o.id}
                       onClick={() => setSelectedOrder(o)}
-                      className={`p-4 rounded-2xl border cursor-pointer transition-all backdrop-blur-md ${
+                      className={`w-full text-left p-4 rounded-2xl border cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] ${
                         o.is_collected ? "opacity-65 " : ""
                       }${
                         selectedOrder?.id === o.id
-                          ? "border-indigo-400/80 bg-white/95 shadow-[0_12px_32px_-10px_rgba(79,70,229,0.18)] ring-1 ring-indigo-500/15"
-                          : "border-white/90 bg-white/70 hover:bg-white/90 hover:border-indigo-200/80 shadow-[0_8px_24px_-12px_rgba(30,32,51,0.07)]"
+                          ? "border-[#2563EB] bg-white shadow-sm ring-1 ring-[#2563EB]/20"
+                          : "border-slate-200/80 bg-white/90 hover:bg-white hover:border-slate-300 shadow-xs"
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2 mb-1.5">
@@ -711,7 +705,7 @@ export default function VendorDashboard() {
                             : ""}
                         </span>
                       </div>
-                    </div>
+                    </button>
                   );
                 })
               )}
@@ -1010,13 +1004,13 @@ export default function VendorDashboard() {
 
             {/* Payment Reminder Draft Card */}
             {reminderDraft && (
-              <div className="p-5 border-t border-slate-200/80 bg-gradient-to-r from-indigo-50/70 via-white/85 to-orange-50/60 space-y-2.5">
+              <div className="p-5 border-t border-slate-200/80 bg-slate-50/90 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-semibold text-[#4F46E5] flex items-center gap-1.5">
-                      <Sparkle
+                    <span className="font-semibold text-[#2563EB] flex items-center gap-1.5">
+                      <PaperPlaneTilt
                         weight="duotone"
-                        className="w-4 h-4 text-[#F97316]"
+                        className="w-4 h-4 text-[#2563EB]"
                       />
                       Payment Reminder for {reminderDraft.customerName}
                     </span>
@@ -1065,7 +1059,7 @@ export default function VendorDashboard() {
                     </button>
                   </div>
                 </div>
-                <p className="p-3.5 rounded-2xl border border-slate-200/80 bg-white text-xs text-[#13121E] leading-relaxed shadow-xs">
+                <p className="border-l-2 border-[#2563EB] bg-white pl-3.5 pr-3 py-2.5 text-xs text-[#13121E] leading-relaxed">
                   {reminderDraft.text}
                 </p>
               </div>
@@ -1120,7 +1114,7 @@ export default function VendorDashboard() {
             {showAddForm && (
               <form
                 onSubmit={handleAddItem}
-                className="p-5 border-b border-slate-200/75 bg-gradient-to-r from-indigo-50/55 via-white/90 to-sky-50/55 space-y-4"
+                className="p-5 border-b border-slate-200/75 bg-slate-50/90 space-y-4"
               >
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
                   <label className="block space-y-1">
@@ -1316,8 +1310,9 @@ export default function VendorDashboard() {
             )}
 
             {customers.filter((c) => c.current_balance > 0).length === 0 ? (
-              <div className="p-10 text-center text-slate-500 text-xs">
-                🎉 No pending Khata cash dues right now — every customer account is settled!
+              <div className="p-10 text-center text-slate-500 text-xs flex items-center justify-center gap-2">
+                <CheckCircle weight="duotone" className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>No pending Khata cash dues right now — every customer account is settled.</span>
               </div>
             ) : (
               <div className="overflow-x-auto">

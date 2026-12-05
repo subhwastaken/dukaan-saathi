@@ -1219,6 +1219,7 @@ class DukaanSaathiAgent(Agent):
         self._state["order_status"] = "settled"
         info["customer_name"] = cname
         await self._publish({"type": "cash_settled", "ledger_update": info, "cart": []})
+        self._state["last_settled_customer_id"] = None
         await self._reset_to_guest()
         return (
             f"DONE: Cash order {info['order_id']} saved for ₹{info['total']:.0f}. Session reset to Guest. "

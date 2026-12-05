@@ -12,7 +12,7 @@ from sqlalchemy import select, delete
 from backend.main import app
 from backend.db.session import AsyncSessionLocal, init_db
 from backend.db.seed import seed_database
-from backend.db.models import CatalogItem, Customer, LedgerEntry, Order
+from backend.db.models import BandMessage, CatalogItem, Customer, LedgerEntry, Order
 from backend.db.ledger import record_payment_entry, settle_voice_order, calculate_customer_balance
 
 
@@ -151,6 +151,11 @@ async def test_voice_khata_persists_ledger_and_enforces_credit_limit():
             assert await calculate_customer_balance(session, cust_id) == Decimal("135.00")
         finally:
             if cust_id is not None:
+                await session.execute(
+                    delete(BandMessage).where(
+                        BandMessage.order_id.in_(select(Order.id).where(Order.customer_id == cust_id))
+                    )
+                )
                 await session.execute(delete(LedgerEntry).where(LedgerEntry.customer_id == cust_id))
                 await session.execute(delete(Order).where(Order.customer_id == cust_id))
                 await session.execute(delete(Customer).where(Customer.id == cust_id))

@@ -27,7 +27,8 @@ import {
   UserCircleCheck,
   GlobeHemisphereEast,
   Broadcast,
-  Sparkle,
+  Translate,
+  Storefront,
   X,
 } from "@phosphor-icons/react";
 import OrbBloop from "@/components/ui/orb-bloop";
@@ -147,16 +148,33 @@ export default function DukaanSaathiVoicePage() {
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
   const [micStream, setMicStream] = useState<MediaStream | null>(null);
   const cartRef = useRef<CartItem[]>(cart);
-  cartRef.current = cart;
   const langRef = useRef(selectedLanguage);
-  langRef.current = selectedLanguage;
   const customerRef = useRef<CustomerProfile | null>(customer);
-  customerRef.current = customer;
   const customerConfirmedRef = useRef(customerConfirmed);
-  customerConfirmedRef.current = customerConfirmed;
   const razorpayModeRef = useRef<"upi" | "card">(razorpayMode);
-  razorpayModeRef.current = razorpayMode;
   const settlingUpiRef = useRef(false);
+
+  useEffect(() => {
+    cartRef.current = cart;
+    langRef.current = selectedLanguage;
+    customerRef.current = customer;
+    customerConfirmedRef.current = customerConfirmed;
+    razorpayModeRef.current = razorpayMode;
+  }, [cart, selectedLanguage, customer, customerConfirmed, razorpayMode]);
+
+  const publishLiveKitData = (payload: Record<string, unknown>) => {
+    const room = roomRef.current;
+    if (!room || room.state !== "connected") return false;
+    try {
+      room.localParticipant.publishData(
+        new TextEncoder().encode(JSON.stringify(payload)),
+        { reliable: true }
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  };
 
   const refreshCustomers = () => {
     fetch(`${BACKEND_URL}/api/customers`)
@@ -347,20 +365,6 @@ export default function DukaanSaathiVoicePage() {
           : BloopState.idle;
 
   const orbColors = BLOOP_PALETTES[BloopPaletteName.blue];
-
-  const publishLiveKitData = (payload: Record<string, unknown>) => {
-    const room = roomRef.current;
-    if (!room || room.state !== "connected") return false;
-    try {
-      room.localParticipant.publishData(
-        new TextEncoder().encode(JSON.stringify(payload)),
-        { reliable: true }
-      );
-      return true;
-    } catch {
-      return false;
-    }
-  };
 
   // Connect or disconnect full-duplex LiveKit WebRTC Voice Session
   const toggleVoiceSession = async () => {
@@ -758,7 +762,7 @@ export default function DukaanSaathiVoicePage() {
             <button
               type="button"
               onClick={() => setIsTelegramQrOpen(true)}
-              className="hidden md:flex items-center gap-1.5 text-xs font-medium text-[#4B526E] hover:text-[#2563EB] px-3 py-1.5 rounded-full bg-white/70 hover:bg-white border border-slate-200/75 transition-all cursor-pointer"
+              className="hidden md:flex items-center gap-1.5 text-xs font-medium text-[#4B526E] hover:text-[#2563EB] px-3 py-1.5 rounded-full bg-white/80 hover:bg-white border border-slate-200/75 transition-colors cursor-pointer"
             >
               <PaperPlaneTilt weight="duotone" className="w-3.5 h-3.5 text-[#2563EB]" />
               <span>@DukaanSaathi_Bot</span>
@@ -776,6 +780,7 @@ export default function DukaanSaathiVoicePage() {
                   }`}
               />
               <select
+                aria-label="Select customer account"
                 value={customer ? String(customer.id) : ""}
                 onChange={(e) => {
                   const val = e.target.value;
@@ -803,7 +808,7 @@ export default function DukaanSaathiVoicePage() {
                     });
                   }
                 }}
-                className="bg-transparent font-bold text-[#13121E] focus:outline-none cursor-pointer pr-1"
+                className="bg-transparent font-bold text-[#13121E] rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] cursor-pointer pr-1"
               >
                 <option value="" className="bg-white text-[#13121E]">
                   Guest (Walk-in)
@@ -854,6 +859,7 @@ export default function DukaanSaathiVoicePage() {
             <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/80 border border-slate-200/80 text-xs shadow-xs">
               <GlobeHemisphereEast weight="duotone" className="w-4 h-4 text-[#4F46E5] shrink-0" />
               <select
+                aria-label="Select voice language"
                 value={selectedLanguage}
                 onChange={(e) => {
                   const newLang = e.target.value;
@@ -872,7 +878,7 @@ export default function DukaanSaathiVoicePage() {
                       : `Language set to ${LANGUAGE_LABELS[newLang] || newLang}. Tap the orb to start live voice.`
                   );
                 }}
-                className="bg-transparent text-xs font-semibold text-[#13121E] focus:outline-none cursor-pointer max-w-[165px]"
+                className="bg-transparent text-xs font-semibold text-[#13121E] rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] cursor-pointer max-w-[165px]"
               >
                 {INDIAN_LANGUAGES.map((l) => {
                   const isDisabled = !useSarvam && l.code !== "hi";
@@ -901,8 +907,9 @@ export default function DukaanSaathiVoicePage() {
             </div>
 
             <button
+              type="button"
               onClick={() => setIsMuted(!isMuted)}
-              className="p-2 rounded-full bg-white/80 hover:bg-white border border-slate-200/80 text-[#4B526E] hover:text-[#13121E] transition-all duration-200 hover:scale-105 active:scale-90 shadow-xs cursor-pointer"
+              className="p-2 rounded-full bg-white/80 hover:bg-slate-100 border border-slate-200/80 text-[#4B526E] hover:text-[#13121E] transition-colors duration-200 active:scale-95 shadow-xs cursor-pointer"
               title={isMuted ? "Unmute Voice" : "Mute Voice"}
             >
               {isMuted ? (
@@ -941,14 +948,14 @@ export default function DukaanSaathiVoicePage() {
           {/* Top Alerts Stack */}
           <div className="w-full max-w-xl space-y-2.5 z-10 shrink-0">
             {khataNotification && (
-              <div className="w-full p-3.5 bg-emerald-50/90 border border-emerald-200/90 rounded-2xl text-emerald-900 text-xs flex items-center gap-2.5 shadow-sm animate-in fade-in duration-300">
+              <div className="w-full p-3.5 bg-emerald-50/95 border border-emerald-200/90 rounded-2xl text-emerald-900 text-xs flex items-center gap-2.5 shadow-sm animate-in fade-in duration-300 motion-reduce:animate-none">
                 <CheckCircle weight="duotone" className="w-4 h-4 text-emerald-600 shrink-0" />
                 <span className="font-semibold">{khataNotification}</span>
               </div>
             )}
 
             {substituteAlert && (
-              <div className="w-full p-4 bg-gradient-to-br from-amber-50/95 via-white/95 to-orange-50/90 border border-amber-200/90 rounded-2xl text-xs space-y-2 animate-in fade-in duration-300 shadow-md">
+              <div className="w-full p-4 bg-amber-50/95 border border-amber-200/90 rounded-2xl text-xs space-y-2 animate-in fade-in duration-300 motion-reduce:animate-none shadow-sm">
                 <div className="flex items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5 font-bold text-amber-900">
                     <WarningDiamond weight="duotone" className="w-4 h-4 text-orange-500 shrink-0" />
@@ -980,11 +987,17 @@ export default function DukaanSaathiVoicePage() {
           </div>
 
           {/* Center Stage: Component 1 (OrbBloop) + Component 2 (GeneratingOrb) */}
-          <div
-            className="relative flex flex-col items-center justify-center my-auto py-2 cursor-pointer z-10 shrink-0 group"
-            onClick={toggleVoiceSession}
-          >
-            <div className="relative flex items-center justify-center h-[260px] w-[260px]">
+          <div className="relative flex flex-col items-center justify-center my-auto py-2 z-10 shrink-0">
+            <button
+              type="button"
+              onClick={toggleVoiceSession}
+              aria-label={
+                isLiveKitConnected
+                  ? "End Live Voice session"
+                  : "Start Live Voice session"
+              }
+              className="relative flex items-center justify-center h-[260px] w-[260px] rounded-full cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#2563EB]"
+            >
               {(voiceState === "listening" || voiceState === "speaking") && (
                 <>
                   <span
@@ -1002,7 +1015,7 @@ export default function DukaanSaathiVoicePage() {
                 </>
               )}
               <div
-                className={`absolute inset-0 flex items-center justify-center transition-all duration-300 ${voiceState === "thinking"
+                className={`absolute inset-0 flex items-center justify-center transition-[transform,opacity] duration-300 ${voiceState === "thinking"
                   ? "opacity-0 scale-90 pointer-events-none"
                   : "opacity-100 scale-100"
                   }`}
@@ -1025,17 +1038,17 @@ export default function DukaanSaathiVoicePage() {
                   bloopColorHigh={orbColors.high}
                   watercolorStrength={0.65}
                   watercolorAnimated={true}
-                  className="drop-shadow-[0_18px_42px_rgba(37,99,235,0.32)] hover:scale-105 transition-transform duration-300"
+                  className="drop-shadow-[0_18px_36px_rgba(15,23,42,0.18)]"
                 />
               </div>
 
               <div
-                className={`absolute inset-0 flex items-center justify-center transition-all duration-300 ${voiceState === "thinking"
+                className={`absolute inset-0 flex items-center justify-center transition-[transform,opacity] duration-300 ${voiceState === "thinking"
                   ? "opacity-100 scale-100"
                   : "opacity-0 scale-95 pointer-events-none"
                   }`}
               >
-                <div className="h-[250px] w-[250px] rounded-full flex items-center justify-center bg-gradient-to-br from-[#1e3a8a]/92 via-[#2563eb]/90 to-[#4f46e5]/88 shadow-[0_20px_50px_-12px_rgba(59,130,246,0.45)] ring-1 ring-white/40">
+                <div className="h-[250px] w-[250px] rounded-full flex items-center justify-center bg-[#1E3A8A] shadow-xl ring-1 ring-white/40">
                   <GeneratingOrb
                     renderer="css"
                     size={250}
@@ -1056,17 +1069,16 @@ export default function DukaanSaathiVoicePage() {
                     coreColorAlt="#4f46e5"
                     textColor="#ffffff"
                     playback={voiceState === "thinking" ? "play" : "pause"}
-                    className="drop-shadow-[0_0_32px_rgba(96,165,250,0.45)]"
                   />
                 </div>
               </div>
-            </div>
+            </button>
 
             {/* Live Status Pill + Subtle Auto-Detected Language Badge */}
             <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-              <div className="flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/85 border border-slate-200/85 text-xs font-semibold text-[#13121E] shadow-sm backdrop-blur-md">
+              <div className="flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/90 border border-slate-200/85 text-xs font-semibold text-[#13121E] shadow-sm">
                 <span
-                  className={`h-2.5 w-2.5 rounded-full shrink-0 ${voiceState === "listening"
+                  className={`h-2.5 w-2.5 rounded-full shrink-0 motion-reduce:animate-none ${voiceState === "listening"
                     ? "bg-emerald-500 animate-ping"
                     : voiceState === "speaking"
                       ? "bg-[#2563EB] animate-bounce"
@@ -1087,8 +1099,8 @@ export default function DukaanSaathiVoicePage() {
               </div>
 
               {detectedLanguage && (
-                <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-indigo-50/90 border border-indigo-200/80 text-[11px] font-semibold text-indigo-700 shadow-xs">
-                  <Sparkle weight="duotone" className="w-3.5 h-3.5 text-indigo-500" />
+                <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-100 border border-slate-200/90 text-[11px] font-semibold text-[#13121E] shadow-xs">
+                  <Translate weight="duotone" className="w-3.5 h-3.5 text-[#2563EB]" />
                   <span>Detected: {formatDetectedLanguage(detectedLanguage)}</span>
                 </div>
               )}
@@ -1100,10 +1112,10 @@ export default function DukaanSaathiVoicePage() {
             {userTranscript && (
               <div
                 key={`u-${userTranscript}`}
-                className="msg-enter glass-sheen px-4 py-3 bg-white/85 border border-white/95 ring-1 ring-slate-200/70 rounded-[20px] shadow-[0_8px_24px_-12px_rgba(30,32,51,0.08)] space-y-1"
+                className="msg-enter glass-sheen px-4 py-3 bg-white/90 border border-slate-200/80 rounded-[20px] shadow-sm space-y-1"
               >
-                <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                  <UserCircleCheck weight="duotone" className="w-3.5 h-3.5 text-[#4F46E5]" />
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
+                  <UserCircleCheck weight="duotone" className="w-3.5 h-3.5 text-[#2563EB]" />
                   <span>You</span>
                 </div>
                 <p className="text-[13px] text-[#13121E] leading-relaxed font-medium">
@@ -1114,10 +1126,10 @@ export default function DukaanSaathiVoicePage() {
 
             <div
               key={`a-${dukaandaarReply}`}
-              className="msg-enter glass-sheen px-4 py-3.5 bg-white/90 border border-white/95 ring-1 ring-indigo-200/70 rounded-[22px] shadow-[0_12px_30px_-14px_rgba(79,70,229,0.16)] space-y-1.5"
+              className="msg-enter glass-sheen px-4 py-3.5 bg-white/95 border border-slate-200/85 rounded-[22px] shadow-sm space-y-1.5"
             >
-              <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[#4F46E5]">
-                <Sparkle weight="duotone" className="w-3.5 h-3.5 text-[#2563EB]" />
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#2563EB]">
+                <Storefront weight="duotone" className="w-3.5 h-3.5 text-[#2563EB]" />
                 <span>Raju</span>
               </div>
               <p className="text-[13px] text-[#13121E] font-medium leading-relaxed">
@@ -1157,7 +1169,7 @@ export default function DukaanSaathiVoicePage() {
             {/* Cart Header */}
             <div className="flex items-center justify-between pb-4 border-b border-slate-200/80 shrink-0">
               <div className="flex items-center gap-2.5">
-                <div className="p-2 rounded-2xl bg-gradient-to-br from-amber-50 via-white to-indigo-50 text-[#4F46E5] border border-indigo-200/80 shadow-[0_6px_16px_-6px_rgba(79,70,229,0.28),inset_0_1px_0_rgba(255,255,255,0.95)]">
+                <div className="p-2 rounded-2xl bg-slate-100 text-[#2563EB] border border-slate-200/80">
                   <Basket weight="duotone" className="w-5 h-5" />
                 </div>
                 <div>
@@ -1178,7 +1190,7 @@ export default function DukaanSaathiVoicePage() {
             </div>
 
             {/* Raju's Live Counter Banner */}
-            <div className="glass-sheen hover-lift mt-3.5 p-3 rounded-2xl bg-gradient-to-br from-white/90 via-indigo-50/40 to-sky-50/60 border border-indigo-100/90 flex items-center gap-3.5 shadow-xs shrink-0">
+            <div className="glass-sheen hover-lift mt-3.5 p-3 rounded-2xl bg-slate-50/90 border border-slate-200/80 flex items-center gap-3.5 shadow-xs shrink-0">
               <img
                 src="/dukaan-saathi-dp.png"
                 alt="Raju — Dukaan Saathi Shopkeeper"
@@ -1186,8 +1198,8 @@ export default function DukaanSaathiVoicePage() {
               />
               <div className="min-w-0 space-y-1">
                 <div className="flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-[#2563EB] font-bold">
+                  <Storefront weight="duotone" className="w-3.5 h-3.5 text-[#2563EB]" />
+                  <span className="text-[11px] font-semibold text-[#2563EB]">
                     Live Synced Counter
                   </span>
                 </div>
@@ -1367,7 +1379,7 @@ export default function DukaanSaathiVoicePage() {
           <div className="sarvam-glass bg-white/92 rounded-[28px] p-6 max-w-sm w-full space-y-4 shadow-2xl animate-in zoom-in-95 duration-200">
             <div className="flex items-center justify-between border-b border-slate-200/80 pb-3.5">
               <div className="flex items-center gap-2">
-                <div className="w-7 h-7 bg-gradient-to-r from-[#2563EB] to-[#4F46E5] rounded-full text-white flex items-center justify-center shadow-xs">
+                <div className="w-7 h-7 bg-[#2563EB] rounded-full text-white flex items-center justify-center shadow-xs">
                   {razorpayMode === "card" ? (
                     <CreditCard weight="duotone" className="w-4 h-4" />
                   ) : (
@@ -1473,13 +1485,18 @@ export default function DukaanSaathiVoicePage() {
       {/* Telegram Bot QR Modal */}
       {isTelegramQrOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 backdrop-blur-md p-4"
-          onClick={() => setIsTelegramQrOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="@DukaanSaathi_Bot Telegram QR"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
         >
-          <div
-            className="w-full max-w-sm rounded-3xl bg-white border border-slate-200/90 shadow-2xl p-6 space-y-4 text-center"
-            onClick={(e) => e.stopPropagation()}
-          >
+          <button
+            type="button"
+            aria-label="Close Telegram QR modal"
+            onClick={() => setIsTelegramQrOpen(false)}
+            className="fixed inset-0 bg-slate-900/35 backdrop-blur-md cursor-default"
+          />
+          <div className="relative z-10 w-full max-w-sm rounded-3xl bg-white border border-slate-200/90 shadow-2xl p-6 space-y-4 text-center">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-sm font-semibold text-[#13121E]">
                 <img
@@ -1503,13 +1520,11 @@ export default function DukaanSaathiVoicePage() {
             </p>
 
             <div className="flex justify-center py-2">
-              <div className="p-3 rounded-2xl bg-white border border-slate-200 shadow-xs">
-                <img
-                  src="/telegram-bot-qr.png"
-                  alt="Scan to open @DukaanSaathi_Bot on Telegram"
-                  className="w-52 h-52 object-contain"
-                />
-              </div>
+              <img
+                src="/telegram-bot-qr.png"
+                alt="Scan to open @DukaanSaathi_Bot on Telegram"
+                className="w-52 h-52 object-contain"
+              />
             </div>
 
             <a

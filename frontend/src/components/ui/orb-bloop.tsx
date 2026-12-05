@@ -50,7 +50,18 @@ export function OrbBloop({
     watercolorStrength,
     watercolorAnimated,
   });
-  propsRef.current = {
+  useEffect(() => {
+    propsRef.current = {
+      state,
+      audioMode,
+      bloopColorMain,
+      bloopColorLow,
+      bloopColorMid,
+      bloopColorHigh,
+      watercolorStrength,
+      watercolorAnimated,
+    };
+  }, [
     state,
     audioMode,
     bloopColorMain,
@@ -59,7 +70,7 @@ export function OrbBloop({
     bloopColorHigh,
     watercolorStrength,
     watercolorAnimated,
-  };
+  ]);
 
   useEffect(() => {
     startTime.current = Date.now();
@@ -70,7 +81,6 @@ export function OrbBloop({
     let stop: (() => void) | undefined;
     let disposeGpu: (() => void) | undefined;
     let disposeGate: (() => void) | undefined;
-    let disposeDefer: (() => void) | undefined;
     let fallbackAnimFrame: number | null = null;
 
     // Smooth clipped cloud-sphere Canvas 2D fallback only if WebGPU is unavailable
@@ -296,7 +306,7 @@ export function OrbBloop({
       disposeGpu = () => gpu.dispose();
     }
 
-    disposeDefer = deferUntilVisible(canvas, () => {
+    const disposeDefer = deferUntilVisible(canvas, () => {
       mount().catch((error) => {
         logger.error("OrbBloop WebGPU init failed, using 2D fallback:", error);
         startCanvas2DFallback();

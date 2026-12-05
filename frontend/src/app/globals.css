@@ -56,18 +56,17 @@ body {
 
 .hover-lift {
   transition:
-    transform 0.2s cubic-bezier(0.16, 1, 0.3, 1),
-    box-shadow 0.2s ease;
+    transform 0.25s cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 0.25s ease;
 }
 .hover-lift:hover {
-  transform: translateY(-2px);
   box-shadow:
-    0 14px 32px -10px rgba(37, 99, 235, 0.16),
-    0 4px 12px -4px rgba(19, 18, 30, 0.06);
+    0 16px 32px -12px rgba(15, 23, 42, 0.14),
+    0 4px 12px -4px rgba(15, 23, 42, 0.06);
 }
 
 .orb-glow {
-  box-shadow: 0 18px 48px -12px rgba(37, 99, 235, 0.28);
+  box-shadow: 0 20px 44px -12px rgba(15, 23, 42, 0.18);
 }
 
 /* Subtle glass scrollbars */
@@ -394,6 +393,10 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .shiny-cta,
+  .shiny-cta::before,
+  .shiny-cta::after,
+  .shiny-cta > span::before,
   .aurora-drift-a,
   .aurora-drift-b,
   .orb-ripple,
