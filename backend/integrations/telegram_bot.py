@@ -387,7 +387,7 @@ async def _send_main_menu(chat_id: str, cust: Customer, session, auto_send_qr: b
     )
     await send_telegram_message(chat_id, text, _main_menu_keyboard())
     if auto_send_qr and bal > 0:
-        await send_khata_payment_reminder(session, cust)
+        await send_khata_payment_reminder(cust, bal)
 
 
 async def _handle_callback(client: httpx.AsyncClient, cb: Dict[str, Any]) -> None:

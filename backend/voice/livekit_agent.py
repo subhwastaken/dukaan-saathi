@@ -1321,8 +1321,9 @@ class DukaanSaathiAgent(Agent):
                     f"Reply ONLY in {_reply_lang_hint(self._state)}."
                 )
 
+            bal = float(await calculate_customer_balance(session, cust.id))
             from backend.integrations.telegram_bot import send_khata_payment_reminder
-            res = await send_khata_payment_reminder(session, cust)
+            res = await send_khata_payment_reminder(cust, bal)
 
         self._state["last_settled_customer_id"] = None
         if res.get("sent"):
