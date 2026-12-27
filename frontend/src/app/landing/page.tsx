@@ -9,16 +9,11 @@ import "./landing.css";
 
 const HERO_VIDEO =
   "https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20261021_093331_5998f443-1b9c-4b62-820c-8219c73c72c4.mp4";
-const HERO_POSTER =
-  "https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20261021_093215_b7826239-e451-4e15-b42b-d6bcf9497a32.png";
-const CLOUD_A =
-  "https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20261021_093216_44218665-b15e-4566-a2d4-2676ab03609d.png";
-const CLOUD_B =
-  "https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20261021_093215_0f37c0c3-f82c-485b-87dd-5a35b75a8782.png";
-const TREE =
-  "https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20261021_093215_95f11900-c4a0-49ad-bb2d-bb927dd594ee.png";
-const NIGHT =
-  "https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20261021_093217_cc690198-ad8c-4127-8734-8485bd878351.png";
+const HERO_POSTER = "/landing/hero-poster.webp";
+const CLOUD_A = "/landing/cloud-a.webp";
+const CLOUD_B = "/landing/cloud-b.webp";
+const TREE = "/landing/tree.webp";
+const NIGHT = "/landing/night.webp";
 
 const GLASS_COORDS: ReadonlyArray<readonly [number, number]> = [
   [3, 64],
@@ -541,12 +536,12 @@ export default function LandingPage() {
       } else {
         document.documentElement.style.overflow = "hidden";
         const heroWords = root.querySelectorAll("#heroTitle .w");
-        gsap.set(heroWords, { opacity: 0, y: 24, filter: "blur(10px)" });
+        gsap.set(heroWords, { opacity: 0, y: 20 });
         gsap.set(".hero-cta", { opacity: 0, y: 14 });
         gsap.set(".nav", { opacity: 0, y: -16 });
 
         const introTl = gsap.timeline({
-          delay: 0.2,
+          delay: 0.1,
           onComplete: () => {
             root.classList.remove("intro");
             gsap.set(appEl, { clearProps: "all" });
@@ -560,24 +555,23 @@ export default function LandingPage() {
           .fromTo(
             appEl,
             { scale: 0.9, borderRadius: 28 },
-            { scale: 1, borderRadius: 0, duration: 1.25, ease: "expo.inOut" }
+            { scale: 1, borderRadius: 0, duration: 1.0, ease: "expo.inOut" }
           )
           .to(
             ".nav",
-            { opacity: 1, y: 0, duration: 0.75, ease: "power3.out" },
-            "-=0.45"
+            { opacity: 1, y: 0, duration: 0.65, ease: "power3.out" },
+            "-=0.4"
           )
           .to(
             heroWords,
             {
               opacity: 1,
               y: 0,
-              filter: "blur(0px)",
-              duration: 0.9,
-              stagger: 0.06,
+              duration: 0.65,
+              stagger: 0.04,
               ease: "power3.out",
             },
-            "-=0.6"
+            "-=0.5"
           )
           .to(
             ".hero-cta",
@@ -661,10 +655,10 @@ export default function LandingPage() {
           </nav>
 
           <div className="cloud cloud-l" data-par="-60">
-            <img src={CLOUD_A} alt="" className="drift-a" />
+            <img src={CLOUD_A} alt="" className="drift-a" decoding="async" />
           </div>
           <div className="cloud cloud-r" data-par="-90">
-            <img src={CLOUD_B} alt="" className="drift-b" />
+            <img src={CLOUD_B} alt="" className="drift-b" decoding="async" />
           </div>
 
           <div className="hero-copy">
@@ -709,6 +703,8 @@ export default function LandingPage() {
               src={TREE}
               alt="Cherry blossom tree"
               className="tree"
+              loading="lazy"
+              decoding="async"
             />
           </div>
 
@@ -761,7 +757,7 @@ export default function LandingPage() {
         {/* 3. HUMAN-IN-THE-LOOP SCROLL ACCORDION */}
         <section className="loop" id="loop">
           <div className="loop-cloud" data-par="-50" aria-hidden="true">
-            <img src={CLOUD_A} alt="" className="drift-a" />
+            <img src={CLOUD_A} alt="" className="drift-a" decoding="async" />
             <div
               className="glass"
               style={{ left: "6%", top: "30%", width: "15%", aspectRatio: "1" }}
@@ -833,6 +829,8 @@ export default function LandingPage() {
               id="ctaImg"
               src={NIGHT}
               alt="Moonlit cherry blossom valley"
+              loading="lazy"
+              decoding="async"
             />
           </div>
 

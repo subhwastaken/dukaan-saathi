@@ -144,7 +144,7 @@ html.lenis body {
   position: fixed;
   inset: -40px;
   z-index: 0;
-  background: url("https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20261021_093215_b7826239-e451-4e15-b42b-d6bcf9497a32.png")
+  background: #dce3d5 url("/landing/hero-poster.webp")
     center 70% / cover no-repeat;
   filter: blur(18px) saturate(1.1);
   transform: scale(1.3);
@@ -156,9 +156,12 @@ html.lenis body {
   transform-origin: 50% 50vh;
   overflow: clip;
 }
+/* Keep intro card strictly hero-sized so the white .stats section never peeks at the bottom during zoom */
 .petalyx-root.intro #app {
+  height: 100vh;
   transform: scale(0.9);
   border-radius: 28px;
+  overflow: hidden;
 }
 
 /* HERO */
