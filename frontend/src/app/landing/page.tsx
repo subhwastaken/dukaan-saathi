@@ -655,7 +655,7 @@ export default function LandingPage() {
               />
               <span>Dukaan Saathi</span>
             </a>
-            <Link href="/" className="btn">
+            <Link href="/voice" className="btn">
               Try Agent
             </Link>
           </nav>
@@ -673,7 +673,7 @@ export default function LandingPage() {
               <br />
               your <em>kirana store.</em>
             </h1>
-            <Link href="/" className="btn btn-lg hero-cta">
+            <Link href="/voice" className="btn btn-lg hero-cta">
               Try Agent
             </Link>
           </div>
@@ -854,7 +854,7 @@ export default function LandingPage() {
               Open the live Voice Counter to test Hindi &amp; Hinglish ordering,
               Khata credit checks, and Telegram QR reminders.
             </p>
-            <Link href="/" className="btn reveal">
+            <Link href="/voice" className="btn reveal">
               Try Agent
             </Link>
           </div>

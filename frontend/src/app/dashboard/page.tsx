@@ -469,7 +469,7 @@ export default function VendorDashboard() {
         <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
           <div className="flex items-center space-x-3.5">
             <Link
-              href="/"
+              href="/voice"
               className="w-9 h-9 rounded-full border border-slate-200/80 bg-white text-slate-600 hover:text-[#13121E] hover:border-slate-300 shadow-xs flex items-center justify-center transition-colors"
               title="Back to Voice Counter"
             >
