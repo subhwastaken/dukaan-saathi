@@ -69,23 +69,14 @@ body {
   box-shadow: 0 20px 44px -12px rgba(15, 23, 42, 0.18);
 }
 
-/* Subtle glass scrollbars */
+/* Hide scrollbars while keeping scroll working */
+* {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
 *::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-*::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-*::-webkit-scrollbar-thumb {
-  background: rgba(100, 116, 139, 0.24);
-  border-radius: 9999px;
-}
-
-*::-webkit-scrollbar-thumb:hover {
-  background: rgba(79, 70, 229, 0.38);
+  display: none;
 }
 
 /* ShinyButton conic-border animated CTA */

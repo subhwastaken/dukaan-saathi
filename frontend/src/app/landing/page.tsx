@@ -57,7 +57,7 @@ const LOOP_STEPS = [
     num: "2",
     colorVar: "var(--green)",
     title: "Agents verify & match",
-    body: "Raju checks live Neon inventory, suggests in-stock substitutes, enforces Khata credit limits via Finch Skills, and logs every handoff on BAND.",
+    body: "Raju checks live Neon inventory, suggests in-stock substitutes, enforces Khata credit limits, and routes approvals to the owner on Telegram.",
     cloud: CLOUD_A,
   },
   {
@@ -749,9 +749,9 @@ export default function LandingPage() {
                   LiveKit
                 </span>
                 <span className="logo-item light">Sarvam AI</span>
-                <span className="logo-item">BAND</span>
+                <span className="logo-item">NVIDIA</span>
                 <span className="logo-item light">Lyzr</span>
-                <span className="logo-item">AdaL</span>
+                <span className="logo-item">OpenAI</span>
                 <span className="logo-item">Razorpay</span>
               </div>
             </div>
